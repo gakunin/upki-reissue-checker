@@ -404,6 +404,7 @@ var UPKICore = (function () {
         revokedAt: { names: ['失効申請-処理完了日時'], pos: 33 },
         oldSerial: { names: ['旧証明書シリアル番号'], pos: 41 },
         dlMethod:  { names: ['ダウンロード方法'], pos: 43 },
+        p12Name:   { names: ['P12ダウンロードファイル名'], pos: 45 },
         userName:  { names: ['利用者氏名'], pos: 44 },
         userDept:  { names: ['利用者所属'], pos: 46 },
         userMail:  { names: ['利用者mail'], pos: 47 }
@@ -518,7 +519,7 @@ var UPKICore = (function () {
             adminName: g('adminName'), adminDept: g('adminDept'), adminMail: g('adminMail'), software: g('software'),
             adminFqdn: g('adminFqdn'), dnsRaw: g('dns')
         };
-        if (kind === 'SMIME') { base.userName = g('userName'); base.userDept = g('userDept'); base.userMail = g('userMail'); base.dlMethod = g('dlMethod'); }
+        if (kind === 'SMIME') { base.p12Name = g('p12Name'); base.userName = g('userName'); base.userDept = g('userDept'); base.userMail = g('userMail'); base.dlMethod = g('dlMethod'); }
         var cert = g('cert'), serial = g('serial');
         if (!cert && !serial) {
             if (PENDING_STATES[state]) {
@@ -624,7 +625,12 @@ var UPKICore = (function () {
             // UPKI ではないが同じ事案の影響を受けた CA（表示のためだけに使う）
             otherIssuers: nameSet(a.issuers && a.issuers.other),
             // 画面・依頼文に出す案内（事案固有の文言は本体に埋め込まず、事案定義で与える）
-            guidance: Array.isArray(raw.guidance) ? raw.guidance.filter(function (x) { return typeof x === 'string' && x; }) : [],
+            // 各項目は文字列、または { text, for: 'server' | 'smime' }（どちらかの種別だけに当てはまる案内）
+            guidance: (Array.isArray(raw.guidance) ? raw.guidance : []).map(function (x) {
+                if (typeof x === 'string') return { text: x, scope: '' };
+                if (x && typeof x.text === 'string') return { text: x.text, scope: x['for'] === 'server' || x['for'] === 'smime' ? x['for'] : '' };
+                return null;
+            }).filter(function (x) { return x && x.text; }),
             profileIds: idSet(a.profileIds),            // サーバの対象プロファイル（未指定なら全サーバプロファイル）
             smimeProfileIds: idSet(a.smimeProfileIds),  // S/MIME の対象プロファイル（未指定なら全 S/MIME プロファイル）
             serialSet: null,
@@ -882,7 +888,9 @@ var UPKICore = (function () {
                 names: names, nValid: g.valid.length, nAffected: bad.length,
                 serial: newest.serial, serialHex: decToHex(newest.serial), profile: newest.profile,
                 issuedT: newest.issuedT, naT: newest.naT, fp256: newest.fp256 || '',
-                renew: newestBad ? { serial: newestBad.serial, profile: newestBad.profile, fqdn: newestBad.adminFqdn, dnsRaw: newestBad.dnsRaw } : null,
+                renew: newestBad ? { serial: newestBad.serial, profile: newestBad.profile, fqdn: newestBad.adminFqdn, dnsRaw: newestBad.dnsRaw,
+                                     dlMethod: newestBad.dlMethod || '', p12Name: newestBad.p12Name || '', cn: cnOf(newestBad.dn),
+                                     userName: newestBad.userName || '', userDept: newestBad.userDept || '', userMail: newestBad.userMail || '' } : null,
                 successor: succ,
                 acme: acme ? { active: acme.active, state: acme.state, accountId: acme.accountId, command: acme.command } : null,
                 certs: g.valid.map(function (c) {
@@ -1124,6 +1132,40 @@ var UPKICore = (function () {
         row[11] = s.software; row[12] = r.dnsRaw;
         return row.map(function (v) { return String(v || '').replace(/[\t\r\n]+/g, ' '); }).join('\t');
     }
+    // ---- S/MIME の申請 TSV（クライアント証明書更新申請。マニュアル「利用管理者用」5-4-2 節、15 列・ヘッダなし）----
+    // S/MIME は認証局が鍵ペアを生成するので CSR は不要。そのまま支援システムにアップロードできる形で出す。
+    // mode 'new' のときは新規発行申請（5-4-1 節。4 列目が空）の形にする。
+    // 列: 1 主体者DN / 2 証明書プロファイルID / 3 ダウンロード方法 / 4 更新対象証明書シリアル番号 / 5〜7 空 /
+    //     8 利用管理者氏名 / 9 利用管理者所属 / 10 利用管理者mail / 11 利用者氏名 / 12 P12ダウンロードファイル名 /
+    //     13 利用者所属 / 14 利用者mail / 15 アクセスPIN（S/MIME は指定不可なので空）
+    var DL_METHODS = { '1': 1, '2': 1, '3': 1 };
+    function p12NameOf(r) {
+        // P12 ダウンロードファイル名に使える文字は半角英数字と「 '(),-.=」。元の値が無ければ CN から作る
+        // （プロファイル 6・7 でダウンロード方法が 2 以外の場合は必須）
+        if (r.p12Name) return r.p12Name;
+        var need = (r.profile === '6' || r.profile === '7') && r.dlMethod !== '2';
+        return need ? (r.cn || '').replace(/@/g, ' at ').replace(/[^A-Za-z0-9 '(),\-.=]/g, '-').slice(0, 64) : '';
+    }
+    function smimeRow(s, mode) {
+        var r = s.renew, row = ['', '', '', '', '', '', '', '', '', '', '', '', '', '', ''];
+        row[0] = s.dn; row[1] = r.profile; row[2] = DL_METHODS[r.dlMethod] ? r.dlMethod : '';
+        row[3] = mode === 'new' ? '' : r.serial;
+        row[7] = s.adminName; row[8] = s.adminDept; row[9] = s.adminMail;
+        row[10] = r.userName; row[11] = p12NameOf(r); row[12] = r.userDept; row[13] = r.userMail || s.userMail;
+        return row.map(function (v) { return String(v || '').replace(/[\t\r\n]+/g, ' '); }).join('\t');
+    }
+    function smimeFiles(servers, prefix, mode) {
+        var list = servers.filter(function (s) { return s.kind === 'SMIME' && s.cls === 'C1' && s.renew; }), out = [], lost = 0;
+        var noMethod = list.filter(function (s) { return !DL_METHODS[s.renew.dlMethod]; }).length;
+        for (var i = 0; i < list.length; i += 99) {
+            var chunk = list.slice(i, i + 99), enc = sjisEncode(chunk.map(function (s) { return smimeRow(s, mode); }).join('\r\n') + '\r\n');
+            lost += enc.lost;
+            var no = list.length > 99 ? '_' + ('0' + (i / 99 + 1)).slice(-2) : '';
+            out.push({ name: prefix + 'SMIME' + (mode === 'new' ? '新規発行申請' : '更新申請') + no + '（' + chunk.length + '件）.tsv', data: enc.bytes });
+        }
+        return { files: out, lost: lost, count: list.length, noMethod: noMethod };
+    }
+
     // 1 ファイル max 件以内に分割する。同じ利用管理者の分はできるだけ同じファイルにまとめる。
     function splitDraft(servers, max) {
         max = max || 99;
@@ -1256,19 +1298,21 @@ var UPKICore = (function () {
         if (n.D) L.push('  ・' + n.D + ' 件: 状況の確認が必要です。一覧の「必要な作業・理由」をご覧ください。');
         if (n.B) L.push('  ・' + n.B + ' 件: 新しい証明書を発行済みです。サーバの証明書が入れ替わっているかを確認してください。');
         if (srv.length && sm.length) L.push('  【S/MIME 証明書】');
-        if (m.C1) L.push('  ・' + m.C1 + ' 件: 再発行（' + app + '）の手続きを進めます。発行後、利用者が新しい証明書を取得してメールソフトに設定してください。');
+        if (m.C1) L.push('  ・' + m.C1 + ' 件: ' + app + 'はこちらで行います（CSR は不要です）。申請後、証明書取得 URL またはアクセス PIN 取得 URL が届きますので、利用者に新しい証明書の取得とメールソフトへの設定を依頼してください。');
         if (m.D) L.push('  ・' + m.D + ' 件: 状況の確認が必要です。一覧の「必要な作業・理由」をご覧ください。');
         if (m.B) L.push('  ・' + m.B + ' 件: 新しい証明書を発行済みです。利用者のメールソフトが新しい証明書に切り替わっているかを確認してください。');
         L.push('');
         L.push('■ ご注意');
         // 事案定義の案内があればそれを使い、無ければ一般的な注意を出す（同じ内容を二重に書かない）
-        if (def.guidance.length) def.guidance.forEach(function (g) { L.push('  ・' + g); });
+        // 依頼文には、宛先の担当分に当てはまる案内だけを入れる（S/MIME だけの宛先に CSR・ACME の案内を出さない）
+        var notes = def.guidance.filter(function (g) { return !g.scope || (g.scope === 'server' ? srv.length : sm.length); });
+        if (def.guidance.length) notes.forEach(function (g) { L.push('  ・' + (g.scope && srv.length && sm.length ? (g.scope === 'server' ? '【サーバ証明書】' : '【S/MIME】') : '') + g.text); });
         else {
             if (srv.length) L.push('  ・手動（CSR）での' + app + 'では、今お使いの秘密鍵・CSR は使えません。新しい鍵ペアを生成してください。');
             L.push('  ・古い証明書の失効申請は不要です。新しい証明書への入れ替えが済む前に失効させないでください。');
         }
         if (srv.length) L.push('  ・複数のホスト名を含む証明書や、同じ証明書を複数のサーバで使っている場合は、使っているサーバすべてで入れ替えが必要です。');
-        if (sm.length) L.push('  ・【S/MIME】' + NOTE_SMIME_KEY);
+        if (sm.length) L.push('  ・' + (srv.length ? '【S/MIME】' : '') + NOTE_SMIME_KEY);
         L.push('');
         L.push('■ 同梱ファイル');
         if (srv.length) L.push('  ・対象サーバ一覧.tsv … 対象のサーバと必要な作業（Excel で開けます）');
@@ -1335,26 +1379,36 @@ var UPKICore = (function () {
             if (sm.length) files.push({ name: dir + '対象SMIME証明書一覧.tsv', data: utf8(listTsv(sm, mode)) });
         }
         var nSrv = part(servers, false).length, nSm = part(servers, true).length;
+        // S/MIME の申請 TSV は登録担当者がそのままアップロードするものなので、「全体」にだけ入れる
+        var sf = smimeFiles(servers, '全体/', mode); lost += sf.lost;
+        var smName = 'SMIME' + (mode === 'new' ? '新規発行申請' : '更新申請');
         var readme = ['作業依頼パック（' + fmt(now, true) + ' 作成）', '',
             '対象: サーバ ' + nSrv + ' 件 / S/MIME ' + nSm + ' 件 / 利用管理者 ' + order.length + ' 名', '',
             '■ 進め方',
-            '  1. 「全体/対象サーバ一覧.tsv」「全体/対象SMIME証明書一覧.tsv」で、対象と必要な作業を確認します。',
+            '  1. ' + [nSrv ? '「全体/対象サーバ一覧.tsv」' : '', nSm ? '「全体/対象SMIME証明書一覧.tsv」' : ''].join('') + 'で、対象と必要な作業を確認します。',
             '  2. 「利用管理者別」の各フォルダを、それぞれの利用管理者に送ります（依頼文.txt は送付メールのひな形です。',
             '     ［機関名・登録担当者名］を書き換えてください）。',
-            '  3. 利用管理者から CSR を記入した申請 TSV が返ってきたら、支援システムにアップロードします。',
-            '  4. 作業が進んだら TSV をダウンロードし直してツールに読み込み、残りを確認します。', '',
+            nSrv ? '  3. サーバ証明書: 利用管理者から CSR を記入した申請 TSV が返ってきたら、支援システムにアップロードします。' : null,
+            nSm ? '  ' + (nSrv ? '4' : '3') + '. S/MIME 証明書: ' + (sf.count ? '「全体/' + smName + '….tsv」を支援システムにアップロードします' : app + 'を行います') + '（CSR は不要です。鍵ペアは認証局が生成します）。' : null,
+            '  ' + (1 + 2 + (nSrv ? 1 : 0) + (nSm ? 1 : 0)) + '. 作業が進んだら TSV をダウンロードし直してツールに読み込み、残りを確認します。', '',
             '■ フォルダの中身',
-            '全体/            登録担当者用。全対象の一覧、' + app + ' TSV の下書き（サーバ証明書。99 件ごとに分割）、コマンド例。',
-            '利用管理者別/    利用管理者ごとのフォルダ。依頼文のひな形、担当分の一覧・下書き・コマンド例。', '',
-            '・' + app + ' TSV の下書きは、支援システムの' + app + 'と同じ 13 列（Shift_JIS、ヘッダなし）です。',
-            '  CSR 欄（7 列目）が空欄のため、このままではアップロードできません。新しい鍵ペアで作成した CSR を記入してください。',
-            '  「全体」と「利用管理者別」には同じ内容が入っています。どちらか一方を使ってください。',
-            '・S/MIME 証明書については、一覧と依頼文のみを出力しています（申請 TSV の下書き・コマンド例はありません）。',
-            '  ' + NOTE_SMIME_KEY,
+            '全体/            登録担当者用。全対象の一覧' + (nSrv ? '、' + app + ' TSV の下書き（サーバ証明書。99 件ごとに分割）、コマンド例' : '') +
+                (sf.count ? '、S/MIME の' + app + ' TSV（そのままアップロードできます。99 件ごとに分割）' : '') + '。',
+            '利用管理者別/    利用管理者ごとのフォルダ。依頼文のひな形、担当分の一覧' + (nSrv ? '・下書き・コマンド例' : '') + '。', '',
+            nSrv ? '・' + app + ' TSV の下書きは、支援システムの' + app + 'と同じ 13 列（Shift_JIS、ヘッダなし）です。' : null,
+            nSrv ? '  CSR 欄（7 列目）が空欄のため、このままではアップロードできません。新しい鍵ペアで作成した CSR を記入してください。' : null,
+            nSrv ? '  「全体」と「利用管理者別」には同じ内容が入っています。どちらか一方を使ってください。' : null,
+            sf.count ? '・S/MIME の' + app + ' TSV は、支援システムの' + app + '（クライアント証明書）と同じ 15 列（Shift_JIS、ヘッダなし）です。' : null,
+            sf.count ? '  主体者DN・プロファイル・ダウンロード方法・旧証明書のシリアル番号・利用管理者・利用者は、元の証明書と同じ値を入れています。' : null,
+            sf.noMethod ? '  ダウンロード方法（3 列目）が空欄の行が ' + sf.noMethod + ' 件あります。1（P12 個別）・2（P12 一括）・3（ブラウザ個別）のいずれかを記入してからアップロードしてください。' : null,
+            sf.count ? '  申請後、証明書取得 URL またはアクセス PIN 取得 URL が利用管理者あてにメールで届きます。' : null,
+            nSm ? '  S/MIME 証明書は認証局が新しい鍵ペアを生成するため、CSR の作成は不要です。' : null,
+            nSm ? '  ' + NOTE_SMIME_KEY : null,
             '・旧証明書の失効申請は不要です。',
-            '・このパックには利用管理者・利用者の氏名・メールアドレスが含まれます。取扱いに注意してください。', ''].join('\r\n');
+            '・このパックには利用管理者・利用者の氏名・メールアドレスが含まれます。取扱いに注意してください。', ''].filter(function (x) { return x !== null; }).join('\r\n');
         files.push({ name: 'はじめにお読みください.txt', data: utf8('\uFEFF' + readme) });
         emit('全体/', servers);
+        files = files.concat(sf.files);
         order.forEach(function (k) {
             var a = byAdmin[k], dir = '利用管理者別/' + safeName(k) + '/';
             files.push({ name: dir + '依頼文.txt', data: utf8('\uFEFF' + requestText(a, a.list, def, now)) });
@@ -1391,7 +1445,7 @@ var UPKICore = (function () {
         FLAGS: FLAGS, SUCC: SUCC, ROUTES: ROUTES, workOf: workOf, certInfo: certInfo, readClientRow: readClientRow, readAllRow: readAllRow, dedupe: dedupe, judgeCert: judgeCert,
         affectedDetail: affectedDetail, SMIME_PROFILES: SMIME_PROFILES, DEFAULT_EC_CURVE: DEFAULT_EC_CURVE,
         sha256Hex: sha256Hex, pemSha256: pemSha256, colons: colons, sjisEncode: sjisEncode, crc32: crc32, zip: zip,
-        listTsv: listTsv, splitDraft: splitDraft, draftRow: draftRow, subjOf: subjOf, csrCommand: csrCommand,
+        listTsv: listTsv, splitDraft: splitDraft, draftRow: draftRow, smimeRow: smimeRow, smimeFiles: smimeFiles, subjOf: subjOf, csrCommand: csrCommand,
         checkCommand: checkCommand, acmeCommands: acmeCommands, commandsOf: commandsOf, buildPack: buildPack,
         makeSnapshot: makeSnapshot, applySnapshot: applySnapshot,
         parseTime: parseTime, fmtSec: fmtSec, fmtUTC: fmtUTC, toT: toT, fmt: fmt, decToHex: decToHex, hexToDec: hexToDec, normDec: normDec,
@@ -1445,14 +1499,27 @@ var UPKICore = (function () {
   "infoUrl": "https://certs.nii.ac.jp/news/20261212",
   "guidance": [
     "日程の確定を待たずに、すぐに再発行と入れ替えを始めてください。",
-    "再発行には新しい鍵ペアが必要です。今お使いの秘密鍵・CSR は使えません。",
-    "ACME をお使いの場合は、ACME クライアントで強制更新を実行してください（例: certbot renew --force-renewal）。秘密鍵を使い回す設定になっていないかも確認してください。",
-    "ARI に対応した ACME クライアント（certbot 4.1.0 以降など）は自動で更新される場合がありますが、確実に失効前に更新するため、強制更新を実行してください。",
+    {
+      "text": "再発行には新しい鍵ペアが必要です。今お使いの秘密鍵・CSR は使えません。",
+      "for": "server"
+    },
+    {
+      "text": "S/MIME 証明書は、認証局が新しい鍵ペアを生成します。CSR の作成は不要です。",
+      "for": "smime"
+    },
+    {
+      "text": "ACME をお使いの場合は、ACME クライアントで強制更新を実行してください（例: certbot renew --force-renewal）。秘密鍵を使い回す設定になっていないかも確認してください。",
+      "for": "server"
+    },
+    {
+      "text": "ARI に対応した ACME クライアント（certbot 4.1.0 以降など）は自動で更新される場合がありますが、確実に失効前に更新するため、強制更新を実行してください。",
+      "for": "server"
+    },
     "古い証明書の失効申請は不要です。サーバ証明書・S/MIME 証明書とも、認証局が一括で失効させます。",
     "再発行した証明書（基準日時以降に発行されたもの）は、今回の失効の対象になりません。",
     "今回の失効は秘密鍵の漏えいによるものではありません。証明書のシリアル番号の生成方法に問題があったためです。"
   ],
-  "updatedAt": "2026-12-12"
+  "updatedAt": "2026-12-13"
 }
 </script>
 
@@ -1611,7 +1678,7 @@ onmessage = async function (e) {
         if (nd.smimeIssuers) cond.push('発行 CA（S/MIME）: ' + esc(Object.keys(nd.smimeIssuers).join('、')));
         if (!nd.tlsIssuers && !nd.smimeIssuers && nd.ready) cond.push('<span class="warn-line">発行 CA の条件がありません（発行 CA では絞り込みません）</span>');
         $('def-cond').innerHTML = cond.join('<br>');
-        $('guidance').innerHTML = (nd.revT !== null ? '<li><strong>失効予定: ' + esc(Core.revLabel(nd)) + (nd.revDateOnly ? '（時刻は未定）' : '') + '</strong></li>' : '') + nd.guidance.map(function (g) { return '<li>' + esc(g) + '</li>'; }).join('') +
+        $('guidance').innerHTML = (nd.revT !== null ? '<li><strong>失効予定: ' + esc(Core.revLabel(nd)) + (nd.revDateOnly ? '（時刻は未定）' : '') + '</strong></li>' : '') + nd.guidance.map(function (g) { return '<li>' + (g.scope ? '<strong>' + (g.scope === 'server' ? '【サーバ証明書】' : '【S/MIME】') + '</strong>' : '') + esc(g.text) + '</li>'; }).join('') +
             (/^https:\/\/[^\s"'<>]+$/.test(nd.infoUrl) ? '<li><a href="' + esc(nd.infoUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(nd.infoUrl) + '</a></li>' : '');
         $('guidance-card').classList.toggle('hidden', !nd.guidance.length);
         $('def-ari').value = toLocalInput(d.ariStartedAt);
