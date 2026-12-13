@@ -1,0 +1,2048 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>UPKI 証明書 再発行対象チェッカー</title>
+<style>
+:root {
+    --bg: #f8fafc; --surface: #ffffff; --surface-2: #f1f5f9; --border: #e2e8f0;
+    --text: #0f172a; --muted: #64748b; --primary: #2563eb; --primary-weak: #dbeafe;
+    --c1: #b91c1c; --c1-bg: #fee2e2;
+    --c2: #b45309; --c2-bg: #fef3c7;
+    --d: #6d28d9;  --d-bg: #ede9fe;
+    --b: #15803d;  --b-bg: #dcfce7;
+    --a: #475569;  --a-bg: #e2e8f0;
+    --warn-bg: #fffbeb; --warn-border: #f59e0b;
+}
+[data-theme="dark"] {
+    --bg: #0f172a; --surface: #1e293b; --surface-2: #273449; --border: #334155;
+    --text: #f1f5f9; --muted: #94a3b8; --primary: #60a5fa; --primary-weak: #1e3a5f;
+    --c1: #fca5a5; --c1-bg: #4c1d1d;
+    --c2: #fcd34d; --c2-bg: #4a3410;
+    --d: #c4b5fd;  --d-bg: #35275e;
+    --b: #86efac;  --b-bg: #14432a;
+    --a: #cbd5e1;  --a-bg: #334155;
+    --warn-bg: #3a2f10; --warn-border: #d97706;
+}
+* { box-sizing: border-box; }
+body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+    font-size: 14px; line-height: 1.5;
+}
+header {
+    display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;
+    padding: 0.9rem 1.5rem; background: var(--surface); border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 10;
+}
+header h1 { font-size: 1.15rem; margin: 0; }
+header .sub { color: var(--muted); font-size: 0.8rem; }
+main { padding: 1rem 1.5rem 3rem; max-width: 1600px; margin: 0 auto; }
+section { margin-bottom: 1rem; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
+h2 { font-size: 0.95rem; margin: 0 0 0.6rem; }
+button, select, input { font: inherit; color: inherit; }
+.btn {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+    padding: 0.35rem 0.75rem; cursor: pointer;
+}
+.btn:hover { background: var(--surface-2); }
+.btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+[data-theme="dark"] .btn-primary { color: #0f172a; }
+.btn-primary:hover { background: var(--primary); opacity: 0.9; }
+input[type="text"], input[type="search"], input[type="datetime-local"], select {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.35rem 0.5rem;
+}
+.muted { color: var(--muted); }
+.small { font-size: 0.8rem; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em; word-break: break-all; }
+
+#drop {
+    border: 2px dashed var(--border); border-radius: 8px; padding: 1.25rem; text-align: center; cursor: pointer;
+    background: var(--surface);
+}
+#drop.over { border-color: var(--primary); background: var(--primary-weak); }
+#drop.compact { padding: 0.6rem; }
+#files { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.6rem; }
+.chip { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 0.15rem 0.7rem; font-size: 0.8rem; }
+.notice { background: var(--warn-bg); border-left: 4px solid var(--warn-border); padding: 0.5rem 0.75rem; border-radius: 4px; margin-top: 0.6rem; font-size: 0.85rem; }
+.notice ul { margin: 0.2rem 0 0; padding-left: 1.2rem; }
+
+.def-grid { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end; }
+.def-grid label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.7rem 0.9rem; border-top: 4px solid var(--a); cursor: pointer; text-align: left; }
+.tile .n { font-size: 1.6rem; font-weight: 700; line-height: 1.2; }
+.tile .l { font-size: 0.8rem; color: var(--muted); }
+.tile.t-C1 { border-top-color: var(--c1); } .tile.t-C2 { border-top-color: var(--c2); }
+.tile.t-D { border-top-color: var(--d); } .tile.t-B { border-top-color: var(--b); }
+.tile.t-plain { cursor: default; }
+.progress { height: 10px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin: 0.4rem 0; }
+.progress > div { height: 100%; background: var(--b); }
+
+.tabs { display: flex; gap: 0.3rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.tab { border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 0.3rem 0.7rem; cursor: pointer; }
+.tab.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+[data-theme="dark"] .tab.active { color: #0f172a; }
+.toolbar { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-bottom: 0.6rem; }
+.toolbar .grow { flex: 1; min-width: 200px; }
+.toolbar input[type="search"] { width: 100%; }
+
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+th { background: var(--surface-2); font-size: 0.8rem; white-space: nowrap; position: sticky; top: 0; }
+th.sortable { cursor: pointer; }
+tr.srv { cursor: pointer; }
+tr.srv:hover { background: var(--surface-2); }
+tr.detail td { background: var(--surface-2); }
+.badge { display: inline-block; border-radius: 4px; padding: 0.05rem 0.45rem; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+.cls-C1 { color: var(--c1); background: var(--c1-bg); } .cls-C2 { color: var(--c2); background: var(--c2-bg); }
+.cls-D { color: var(--d); background: var(--d-bg); } .cls-B { color: var(--b); background: var(--b-bg); }
+.cls-A { color: var(--a); background: var(--a-bg); }
+.flag { display: inline-block; border: 1px solid var(--border); border-radius: 4px; padding: 0 0.35rem; font-size: 0.72rem; color: var(--muted); margin: 0.1rem 0.2rem 0 0; white-space: nowrap; }
+.flag.hot { border-color: var(--c1); color: var(--c1); }
+.names { color: var(--muted); font-size: 0.8rem; }
+.inner { width: auto; margin: 0.3rem 0; }
+.inner th, .inner td { font-size: 0.8rem; padding: 0.25rem 0.5rem; background: transparent; position: static; }
+.pager { display: flex; gap: 0.5rem; align-items: center; justify-content: flex-end; margin-top: 0.6rem; }
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 0.6rem; margin-top: 0.6rem; }
+.split table td, .split table th { font-size: 0.8rem; padding: 0.25rem 0.5rem; }
+.split tr.clickable { cursor: pointer; } .split tr.clickable:hover { background: var(--surface-2); }
+.nw { white-space: nowrap; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+#loading { position: fixed; inset: 0; background: rgba(15,23,42,0.45); display: none; align-items: center; justify-content: center; z-index: 50; }
+#loading.show { display: flex; }
+#loading > div { background: var(--surface); padding: 1rem 1.5rem; border-radius: 8px; }
+.cmd { margin: 0.4rem 0; }
+.cmd pre { margin: 0.2rem 0 0; padding: 0.5rem 0.7rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; white-space: pre; }
+.cmd .btn { padding: 0.05rem 0.5rem; font-size: 0.75rem; margin-left: 0.5rem; }
+.warn-line { background: var(--warn-bg); border-left: 4px solid var(--warn-border); padding: 0.25rem 0.6rem; border-radius: 4px; margin: 0.3rem 0; }
+.prev { font-size: 0.72rem; color: var(--muted); white-space: nowrap; margin-top: 0.2rem; }
+a { color: var(--primary); }
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+    <div>
+        <h1 id="app-title">UPKI 証明書 再発行対象チェッカー</h1>
+        <div class="sub">サーバ証明書・S/MIME 証明書の再発行対象を分類して一覧表示します。読み込んだファイルはこの端末内だけで処理され、外部には送信されません。</div>
+    </div>
+    <button class="btn" id="theme-btn" type="button">ダークモード</button>
+</header>
+
+<main>
+    <section>
+        <div id="drop" tabindex="0" role="button" aria-label="TSVファイルを選択">
+            <strong>TSV ファイルをここにドロップ</strong>（またはクリックして選択）
+            <div class="muted small">サーバ証明書・クライアント証明書（S/MIME）・全証明書の一括ダウンロード TSV と、ACME 情報 一括ダウンロード TSV を同時に指定できます。対象条件の JSON、保存した進捗の JSON も読み込めます。</div>
+            <input type="file" id="file-input" multiple accept=".tsv,.txt,.json" class="hidden">
+        </div>
+        <div id="files"></div>
+        <div id="file-notices"></div>
+    </section>
+
+    <section class="card hidden" id="guidance-card">
+        <h2>お知らせ</h2>
+        <ul id="guidance" class="small" style="margin:0;padding-left:1.2rem"></ul>
+    </section>
+
+    <section class="card">
+        <h2>対象条件 <span class="muted small" id="def-title"></span></h2>
+        <div class="def-grid">
+            <label>基準日時・サーバ（TLS）: notBefore がこれより前なら対象
+                <input type="datetime-local" step="1" id="def-before"></label>
+            <label>基準日時・S/MIME: notBefore がこれより前なら対象
+                <input type="datetime-local" step="1" id="def-smime"></label>
+            <label>ARI による更新指示の開始日時（任意）
+                <input type="datetime-local" id="def-ari"></label>
+            <label>失効予定日時（任意）
+                <input type="datetime-local" id="def-rev"></label>
+            <button class="btn btn-primary" id="def-apply" type="button">適用</button>
+            <button class="btn" id="def-clear" type="button">クリア</button>
+        </div>
+        <div class="muted small" style="margin-top:0.4rem">入力欄の日時は日本時間（JST）で、秒まで比較します。閾値ちょうどの証明書は対象外です。<span id="def-extra"></span></div>
+        <div class="small" id="def-cond" style="margin-top:0.3rem"></div>
+    </section>
+
+    <section id="summary" class="hidden">
+        <div class="tabs hidden" id="kinds"></div>
+        <div class="tiles" id="tiles"></div>
+        <div class="card" style="margin-top:0.6rem">
+            <div id="progress-text"></div>
+            <div class="progress"><div id="progress-bar" style="width:0"></div></div>
+            <div class="muted small" id="summary-note"></div>
+            <div class="small" id="excl-note"></div>
+            <div class="small" id="issuer-note"></div>
+            <div class="small" id="noaction-note"></div>
+            <div class="small" id="snap-note"></div>
+            <div class="split">
+                <div><h2>利用管理者別（対象）</h2><div class="table-wrap" style="max-height:260px;overflow-y:auto"><table id="by-admin"></table></div></div>
+                <div><h2>ドメインID別（対象）</h2><div class="table-wrap" style="max-height:260px;overflow-y:auto"><table id="by-domain"></table></div></div>
+            </div>
+        </div>
+    </section>
+
+    <section id="list" class="hidden">
+        <div class="tabs" id="tabs"></div>
+        <div class="toolbar">
+            <div class="grow"><input type="search" id="search" placeholder="FQDN・メールアドレス・主体者DN・利用管理者・シリアル番号で検索"></div>
+            <select id="page-size"><option value="100">100件</option><option value="200">200件</option></select>
+            <label class="small hidden" id="changed-wrap"><input type="checkbox" id="changed-only"> 前回から変化したもののみ</label>
+            <button class="btn" id="export-btn" type="button">表示中の一覧をエクスポート</button>
+            <button class="btn btn-primary" id="pack-btn" type="button" title="表示中の対象について、利用管理者別の依頼文・一覧・申請 TSV 下書き（サーバ証明書）・コマンド例をまとめて ZIP で保存します">作業依頼パック (ZIP)</button>
+            <button class="btn" id="snap-btn" type="button" title="現在の分類結果を保存します。次回、TSV と一緒に読み込むと前回からの変化を表示します">進捗を保存</button>
+            <span class="muted small" id="count"></span>
+        </div>
+        <div class="table-wrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+        <div class="pager">
+            <button class="btn" id="prev" type="button">前へ</button>
+            <span id="page-info" class="small"></span>
+            <button class="btn" id="next" type="button">次へ</button>
+        </div>
+    </section>
+</main>
+
+<div id="loading"><div id="loading-text">読み込み中...</div></div>
+
+<!-- ======================================================================
+     判定コア: DOM に依存しない。メインスレッド・Web Worker・Node のテストで同じコードを使う。
+     ====================================================================== -->
+<script id="core">
+var UPKICore = (function () {
+    'use strict';
+
+    var JST = 9 * 3600 * 1000;
+    var DAY = 86400000;
+    var SERVER_PROFILES = { '1': 1, '2': 1, '3': 1, '11': 1 };
+    // S/MIME 証明書のプロファイルID（マニュアル「TSVファイル形式」2-4 節）。クライアント証明書 TSV には
+    // S/MIME ではないクライアント証明書（4・5・13・14）も混在するため、ここに無いプロファイルは読み飛ばす。
+    var SMIME_PROFILES = { '6': 1, '7': 1, '15': 1, '16': 1 };
+    var CLIENT_PROFILES = { '4': 1, '5': 1, '13': 1, '14': 1 };   // S/MIME ではないクライアント証明書
+    // ECDSA の CSR 作成例で使う曲線。UPKI のマニュアル（サーバ証明書インストールマニュアル各編）で
+    // 「ECDSA の場合は 384bit (P-384/secp384r1)」と指定されている。事案定義の ecdsaCurve で変更できる。
+    var DEFAULT_EC_CURVE = 'secp384r1';
+    // 失効済みとみなす状態: 7 失効完了・10 失効完了メール送信待ち。
+    // 2（失効処理中）は失効が完了していないので失効済みとしない（不明を「失効済み＝対応不要」にしない）。
+    // 「失効申請-処理完了日時」があれば状態にかかわらず失効済み。
+    var REVOKED_STATES = { '7': 1, '10': 1 };
+    var PENDING_STATES = { '0': 1, '1': 1, '3': 1, '4': 1, '9': 1 };  // 発行・更新の途中
+
+    // ---- 日時 -----------------------------------------------------------
+    // TSV の日時はタイムゾーン表記がないため JST として解釈する。
+    function parseTime(s) {
+        if (!s) return null;
+        var m = /(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(s);
+        if (!m) return null;
+        var hasTime = m[4] !== undefined;
+        var t = Date.UTC(+m[1], +m[2] - 1, +m[3], hasTime ? +m[4] : 0, hasTime ? +m[5] : 0, m[6] ? +m[6] : 0) - JST;
+        return isNaN(t) ? null : { t: t, hasTime: hasTime };
+    }
+    // 事案定義の日時: オフセット付き ISO はそのまま、無ければ JST。
+    function toT(s) {
+        if (s === null || s === undefined || s === '') return null;
+        if (typeof s === 'number') return s;
+        if (/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(s)) { var d = Date.parse(s); return isNaN(d) ? null : d; }
+        var p = parseTime(s);
+        return p ? p.t : null;
+    }
+    function fmtSec(t) {
+        if (t === null || t === undefined) return '';
+        var iso = new Date(t + JST).toISOString();
+        return iso.slice(0, 10) + ' ' + iso.slice(11, 19);
+    }
+    // 基準日時の表示: UTC と JST を秒まで
+    function fmtUTC(t) {
+        if (t === null || t === undefined) return '';
+        var iso = new Date(t).toISOString();
+        return iso.slice(0, 10) + ' ' + iso.slice(11, 19) + ' UTC（' + fmtSec(t) + ' JST）';
+    }
+    function fmt(t, withTime) {
+        if (t === null || t === undefined) return '';
+        var iso = new Date(t + JST).toISOString();
+        return withTime ? iso.slice(0, 10) + ' ' + iso.slice(11, 16) : iso.slice(0, 10);
+    }
+
+    // ---- シリアル番号 ---------------------------------------------------
+    function decToHex(dec) {
+        var s = (dec || '').trim();
+        if (!/^\d+$/.test(s)) return '';
+        var h = BigInt(s).toString(16).toUpperCase();
+        return h.length % 2 ? '0' + h : h;
+    }
+    function normDec(s) {
+        s = (s || '').trim();
+        return /^\d+$/.test(s) ? BigInt(s).toString(10) : s;
+    }
+    function hexToDec(h) {
+        h = (h || '').replace(/^0x/i, '').replace(/[:\s]/g, '');
+        return /^[0-9a-fA-F]+$/.test(h) ? BigInt('0x' + h).toString(10) : null;
+    }
+
+    // ---- 証明書（DER）から有効開始・公開鍵・フィンガープリントを読む ----
+    function tlv(b, off) {
+        var tag = b[off], len = b[off + 1], p = off + 2;
+        if (len & 0x80) {
+            var n = len & 0x7f; len = 0;
+            for (var i = 0; i < n; i++) len = len * 256 + b[p++];
+        }
+        return { tag: tag, start: p, end: p + len };
+    }
+    function derTime(b, x) {
+        var s = '';
+        for (var i = x.start; i < x.end; i++) s += String.fromCharCode(b[i]);
+        var y, r;
+        if (x.tag === 0x17) { y = +s.slice(0, 2); y += y < 50 ? 2000 : 1900; r = s.slice(2); }
+        else if (x.tag === 0x18) { y = +s.slice(0, 4); r = s.slice(4); }
+        else return null;
+        var t = Date.UTC(y, +r.slice(0, 2) - 1, +r.slice(2, 4), +r.slice(4, 6), +r.slice(6, 8), +r.slice(8, 10));
+        return isNaN(t) ? null : t;
+    }
+    // Name（RDNSequence）から CN を取り出す。値は UTF8String / PrintableString などを UTF-8 として読む。
+    function nameCN(b, x) {
+        var cn = '';
+        for (var p = x.start; p < x.end; ) {
+            var set = tlv(b, p); p = set.end;
+            for (var q = set.start; q < set.end; ) {
+                var atv = tlv(b, q); q = atv.end;
+                var oid = tlv(b, atv.start), val = tlv(b, oid.end);
+                if (oid.tag === 0x06 && oid.end - oid.start === 3 && b[oid.start] === 0x55 && b[oid.start + 1] === 0x04 && b[oid.start + 2] === 0x03) {
+                    cn = new TextDecoder('utf-8').decode(b.subarray(val.start, val.end));
+                }
+            }
+        }
+        return cn;
+    }
+    // PEM（ヘッダ有無・改行有無を問わない。複数あれば先頭の 1 枚）を読み、
+    //   nbT / naT: notBefore / notAfter（epoch ms、UTC。秒まで）
+    //   issuerCN:  発行者（Issuer）の CN
+    //   spki256:   SubjectPublicKeyInfo の SHA-256（鍵が同じかどうかの比較用）
+    //   fp256:     証明書全体（DER）の SHA-256
+    // を返す。読めなかった項目は null / 空文字のまま。light: true ならハッシュ（spki256・fp256）を計算しない。
+    function certInfo(pem, light) {
+        var out = { nbT: null, naT: null, issuerCN: '', spki256: '', fp256: '' };
+        try {
+            var m = /-----BEGIN [^-]+-----([\s\S]*?)-----END/.exec(pem);
+            var b64 = (m ? m[1] : pem.replace(/-----[^-]+-----/g, '')).replace(/[^A-Za-z0-9+\/]/g, '');
+            if (b64.length % 4 === 1) b64 = b64.slice(0, -1);
+            var bin = atob(b64), b = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+            if (b.length < 16 || b[0] !== 0x30) return out;
+            var cert = tlv(b, 0);
+            if (!light && b.length >= 64 && cert.end <= b.length) out.fp256 = sha256Hex(b.subarray(0, cert.end));
+            var tbs = tlv(b, cert.start); if (tbs.tag !== 0x30) return out;
+            var p = tbs.start, x = tlv(b, p);
+            if (x.tag === 0xA0) { p = x.end; x = tlv(b, p); }      // version
+            if (x.tag !== 0x02) return out; p = x.end;             // serialNumber
+            x = tlv(b, p); p = x.end;                              // signature
+            x = tlv(b, p); p = x.end;                              // issuer
+            if (x.tag === 0x30 && x.end <= b.length) out.issuerCN = nameCN(b, x);
+            x = tlv(b, p);                                         // validity
+            if (x.tag !== 0x30 || x.start >= b.length) return out;
+            var t1 = tlv(b, x.start);
+            out.nbT = derTime(b, t1);
+            if (t1.end < x.end) out.naT = derTime(b, tlv(b, t1.end));
+            p = x.end;
+            x = tlv(b, p); p = x.end;                              // subject
+            if (x.tag !== 0x30 || p >= b.length) return out;
+            x = tlv(b, p);                                         // subjectPublicKeyInfo
+            if (!light && x.tag === 0x30 && x.end > x.start && x.end <= b.length) out.spki256 = sha256Hex(b.subarray(p, x.end));
+        } catch (e) { /* 読めた項目だけ返す */ }
+        return out;
+    }
+    function pemNotBefore(pem) { return certInfo(pem).nbT; }
+
+    // ---- 列の解決 -------------------------------------------------------
+    function normHeader(h) {
+        return (h || '').replace(/^\uFEFF/, '').replace(/[\s\u3000]/g, '').replace(/[‐‑–—−－]/g, '-');
+    }
+    // names: ヘッダ名の候補。pos: 位置による代替
+    // （サーバTSV=アクセスPIN列あり46〜47列 / クライアントTSV=50列 / ACME TSV=20列のときだけ使う）。
+    var SERVER_FIELDS = {
+        reqId:     { names: ['発行・更新申請-申請ID'], pos: 0 },
+        dn:        { names: ['主体者DN'], pos: 3, required: true },
+        domainId:  { names: ['ドメインID'], pos: 4 },
+        requested: { names: ['発行・更新申請-日時'], pos: 5 },
+        completed: { names: ['発行・更新申請-処理完了日時'], pos: 6 },
+        profile:   { names: ['証明書プロファイルID'], pos: 10 },
+        state:     { names: ['状態'], pos: 11, required: true },
+        adminName: { names: ['利用管理者氏名'], pos: 12 },
+        adminDept: { names: ['利用管理者所属'], pos: 13 },
+        adminMail: { names: ['利用管理者mail'], pos: 14 },
+        adminFqdn: { names: ['利用管理者FQDN'], pos: 15 },
+        software:  { names: ['利用管理者ソフトウェア名・バージョン'], pos: 16 },
+        csr:       { names: ['CSR'], pos: 17, required: true },
+        dns:       { names: ['dNSName'], pos: 18 },
+        cert:      { names: ['発行・更新申請-証明書'], pos: 22, required: true },
+        serial:    { names: ['発行・更新申請-シリアル番号'], pos: 23, required: true },
+        notBefore: { names: ['発行・更新申請-証明書有効開始'], pos: 25, required: true },
+        notAfter:  { names: ['発行・更新申請-証明書有効期限'], pos: 26, required: true },
+        revokedAt: { names: ['失効申請-処理完了日時'], pos: 34 },
+        oldSerial: { names: ['旧証明書シリアル番号'], pos: 42 }
+    };
+    // クライアント証明書 一括ダウンロード TSV（マニュアル 2-4 節、50 列。アクセスPIN列が無いので後半の位置がサーバと 1 つずれる）
+    var CLIENT_FIELDS = {
+        reqId:     { names: ['発行・更新申請-申請ID'], pos: 0 },
+        dn:        { names: ['主体者DN'], pos: 3, required: true },
+        domainId:  { names: ['ドメインID'], pos: 4 },
+        requested: { names: ['発行・更新申請-日時'], pos: 5 },
+        completed: { names: ['発行・更新申請-処理完了日時'], pos: 6 },
+        profile:   { names: ['証明書プロファイルID'], pos: 10, required: true },
+        state:     { names: ['状態'], pos: 11, required: true },
+        adminName: { names: ['利用管理者氏名'], pos: 12 },
+        adminDept: { names: ['利用管理者所属'], pos: 13 },
+        adminMail: { names: ['利用管理者mail'], pos: 14 },
+        dns:       { names: ['rfc822Name'], pos: 18 },
+        cert:      { names: ['発行・更新申請-証明書'], pos: 22, required: true },
+        serial:    { names: ['発行・更新申請-シリアル番号'], pos: 23, required: true },
+        notBefore: { names: ['発行・更新申請-証明書有効開始'], pos: 25, required: true },
+        notAfter:  { names: ['発行・更新申請-証明書有効期限'], pos: 26, required: true },
+        revokedAt: { names: ['失効申請-処理完了日時'], pos: 33 },
+        oldSerial: { names: ['旧証明書シリアル番号'], pos: 41 },
+        dlMethod:  { names: ['ダウンロード方法'], pos: 43 },
+        userName:  { names: ['利用者氏名'], pos: 44 },
+        userDept:  { names: ['利用者所属'], pos: 46 },
+        userMail:  { names: ['利用者mail'], pos: 47 }
+    };
+    // 全証明書 一括ダウンロード TSV（マニュアル 2-2 節、50 列）。サーバ証明書とクライアント証明書・S/MIME が混在する。
+    // 列の並びはクライアント証明書 TSV と同じ（アクセスPIN列なし）で、19 列目の見出しが dNSName になっている。
+    var ALL_FIELDS = Object.assign({}, CLIENT_FIELDS, {
+        dns:       { names: ['dNSName', 'rfc822Name'], pos: 18 },
+        adminFqdn: { names: ['利用管理者FQDN'], pos: 15 },
+        software:  { names: ['利用管理者ソフトウェア名・バージョン'], pos: 16 },
+        csr:       { names: ['CSR'], pos: 17, required: true }
+    });
+    var ACME_FIELDS = {
+        dn:        { names: ['主体者DN', '利用管理者DN', '証明書DN'], pos: 1, required: true },
+        applied:   { names: ['申請日時'], pos: 3 },
+        type:      { names: ['申請種別'], pos: 5 },
+        state:     { names: ['状態'], pos: 7, required: true },
+        software:  { names: ['利用管理者ソフトウェア名・バージョン'], pos: 12 },
+        accountId: { names: ['ACMEアカウントID', 'ACMEID'], pos: 15 },
+        command:   { names: ['certbotコマンド'], pos: 16 },
+        updated:   { names: ['最終更新日'], pos: 19 }
+    };
+
+    function resolve(headers, fields, allowPos) {
+        var idx = {}, norm = headers.map(normHeader), map = {}, fallback = [], missing = [];
+        norm.forEach(function (h, i) { if (!(h in idx)) idx[h] = i; });
+        Object.keys(fields).forEach(function (k) {
+            var f = fields[k], found = -1;
+            for (var i = 0; i < f.names.length && found < 0; i++) {
+                var n = normHeader(f.names[i]);
+                if (n in idx) found = idx[n];
+            }
+            if (found < 0 && allowPos && f.pos < headers.length) { found = f.pos; fallback.push(f.names[0]); }
+            if (found < 0 && f.required) missing.push(f.names[0]);
+            map[k] = found;
+        });
+        return { map: map, fallback: fallback, missing: missing };
+    }
+
+    // ヘッダ行からファイル種別を判定する。
+    function detect(headers) {
+        var norm = headers.map(normHeader), has = function (n) { return norm.indexOf(normHeader(n)) >= 0; };
+        var n = headers.length, r, warnings = [];
+        if (n === 20 || has('ACMEアカウントID') || has('certbotコマンド')) {
+            r = resolve(headers, ACME_FIELDS, n === 20);
+            if (r.missing.length) return { type: 'UNKNOWN', warnings: ['ACME 情報 TSV として必要な列が見つかりません: ' + r.missing.join('、')] };
+            if (r.fallback.length) warnings.push('列名が想定と異なるため、列の位置で読み取りました: ' + r.fallback.join('、'));
+            return { type: 'ACME', map: r.map, warnings: warnings };
+        }
+        if (has('rfc822Name') && !has('dNSName')) {
+            r = resolve(headers, CLIENT_FIELDS, n === 50);
+            if (r.missing.length) return { type: 'UNKNOWN', warnings: ['クライアント証明書 TSV として必要な列が見つかりません: ' + r.missing.join('、')] };
+            if (r.fallback.length) warnings.push('列名が想定と異なるため、列の位置で読み取りました（結果を確認してください）: ' + r.fallback.join('、'));
+            if (r.map.oldSerial < 0) warnings.push('「旧証明書シリアル番号」列が無いため、更新発行済みの判定は主体者DNとメールアドレスの一致のみで行います。');
+            return { type: 'CLIENT', map: r.map, warnings: warnings };
+        }
+        if (has('dNSName') && (has('利用者氏名') || has('利用者mail') || has('P12ダウンロードファイル名'))) {
+            r = resolve(headers, ALL_FIELDS, n === 50);
+            if (r.missing.length) return { type: 'UNKNOWN', warnings: ['全証明書 TSV として必要な列が見つかりません: ' + r.missing.join('、')] };
+            if (r.fallback.length) warnings.push('列名が想定と異なるため、列の位置で読み取りました（結果を確認してください）: ' + r.fallback.join('、'));
+            return { type: 'ALL', map: r.map, warnings: warnings };
+        }
+        if (n >= 46 || has('発行・更新申請-シリアル番号')) {
+            r = resolve(headers, SERVER_FIELDS, n === 46 || n === 47);
+            if (r.missing.length) return { type: 'UNKNOWN', warnings: ['サーバ証明書 TSV として必要な列が見つかりません: ' + r.missing.join('、')] };
+            if (r.fallback.length) warnings.push('列名が想定と異なるため、列の位置で読み取りました（結果を確認してください）: ' + r.fallback.join('、'));
+            if (r.map.oldSerial < 0) warnings.push('「旧証明書シリアル番号」列が無いため、更新発行済みの判定は主体者DNと dNSName の一致のみで行います。');
+            if (r.map.revokedAt < 0) warnings.push('「失効申請-処理完了日時」列が無いため、失効は状態コードのみで判定します。');
+            return { type: 'SERVER', map: r.map, warnings: warnings };
+        }
+        return { type: 'UNKNOWN', warnings: ['ファイル種別を判別できません（' + n + ' 列）。'] };
+    }
+
+    // ---- 行の読み取り ---------------------------------------------------
+    function cnOf(dn) { var m = /(?:^|,)\s*CN=([^,]+)/i.exec(dn); return m ? m[1].trim() : ''; }
+    function orgOf(dn) { var m = /(?:^|,)\s*O=([^,]+)/i.exec(dn); return m ? m[1].trim() : ''; }
+    function namesOf(dn, dns) {
+        var seen = {}, out = [];
+        function add(n) { n = n.trim().toLowerCase(); if (n && !seen[n]) { seen[n] = 1; out.push(n); } }
+        add(cnOf(dn));
+        (dns || '').split(',').forEach(function (x) { add(x.replace(/^\s*dNSName[=_:]/i, '')); });
+        return out;
+    }
+    // S/MIME: rfc822Name 欄のメールアドレスの集合（CN は含めない）
+    function mailsOf(raw) {
+        var seen = {}, out = [];
+        (raw || '').split(',').forEach(function (x) {
+            var n = x.replace(/^\s*(?:rfc822Name|dNSName)[=_:]/i, '').trim().toLowerCase();
+            if (n && !seen[n]) { seen[n] = 1; out.push(n); }
+        });
+        return out;
+    }
+
+    // 証明書情報 TSV の 1 行を読み、{skip:理由} または {rec:レコード} を返す。
+    // kind: 'SERVER'（サーバ証明書 TSV）/ 'SMIME'（クライアント証明書 TSV。S/MIME のプロファイルだけを読む）
+    function readCertRow(c, m, now, kind) {
+        function g(k) { var i = m[k]; return i !== undefined && i >= 0 && i < c.length ? c[i].trim() : ''; }
+        var profile = g('profile');
+        if (kind === 'SMIME') {
+            if (!SMIME_PROFILES[profile]) return { skip: 'nonsmime' };
+        } else if (profile && !SERVER_PROFILES[profile]) return { skip: 'nonserver' };
+        var dn = g('dn'), state = g('state');
+        var names = kind === 'SMIME' ? mailsOf(g('dns')) : namesOf(dn, g('dns'));
+        // 実データのクライアント証明書 TSV は 19 列目（見出し dNSName）が空のため、S/MIME のメールアドレスは利用者mail で代用する
+        if (kind === 'SMIME' && !names.length) names = mailsOf(g('userMail'));
+        if (!dn && !(kind === 'SMIME' && names.length)) return { skip: 'empty' };
+        var base = {
+            kind: kind,
+            // 分類の単位。サーバは主体者DN。S/MIME は主体者DN（無ければメールアドレスの集合）
+            key: kind === 'SMIME' ? 'smime:' + (dn || names.slice().sort().join(',')) : dn,
+            dn: dn, state: state, profile: profile, domainId: g('domainId'), reqId: g('reqId'),
+            adminName: g('adminName'), adminDept: g('adminDept'), adminMail: g('adminMail'), software: g('software'),
+            adminFqdn: g('adminFqdn'), dnsRaw: g('dns')
+        };
+        if (kind === 'SMIME') { base.userName = g('userName'); base.userDept = g('userDept'); base.userMail = g('userMail'); base.dlMethod = g('dlMethod'); }
+        var cert = g('cert'), serial = g('serial');
+        if (!cert && !serial) {
+            if (PENDING_STATES[state]) {
+                var rq = parseTime(g('requested'));
+                base.pending = true; base.requestedT = rq ? rq.t : null;
+                return { rec: base, pending: true };
+            }
+            return { skip: state.charAt(0) === '-' ? 'error' : 'unissued' };
+        }
+        var revoked = !!(g('revokedAt') || REVOKED_STATES[state]);
+        var nb = parseTime(g('notBefore')), na = parseTime(g('notAfter')), cp = parseTime(g('completed'));
+        if (!na && !revoked) return { skip: 'unissued' };
+        base.serial = normDec(serial);
+        base.oldSerial = normDec(g('oldSerial'));
+        base.acme = kind === 'SERVER' && g('csr') === '';   // ACME はサーバ証明書のみ
+        base.nbT = nb ? nb.t : null;
+        base.nbHasTime = !!(nb && nb.hasTime);
+        base.naT = na ? (na.hasTime ? na.t : na.t + DAY - 1) : null;
+        base.completedT = cp && cp.hasTime ? cp.t : null;
+        // 失効済み・期限切れの証明書は「対象だが対応不要」の集計にだけ使うので、ハッシュは計算しない
+        var light = revoked || (now !== undefined && base.naT !== null && base.naT < now);
+        var info = cert ? certInfo(cert, light) : { nbT: null, naT: null, issuerCN: '', spki256: '', fp256: '' };
+        if (info.naT !== null) base.naT = info.naT;    // 有効期限は証明書本体（UTC、秒まで）を優先する
+        base.issuerCN = info.issuerCN;
+        base.pemNbT = info.nbT;
+        base.spki256 = info.spki256;
+        base.fp256 = info.fp256;
+        base.names = names;
+        base.unfetched = !!PENDING_STATES[state];   // 発行済みだが取得・完了前
+        if (revoked) { base.revoked = true; return { rec: base, revoked: true }; }
+        if (base.naT === null) return { skip: 'unissued' };
+        return { rec: base };
+    }
+    function readServerRow(c, m, now) { return readCertRow(c, m, now, 'SERVER'); }
+    function readClientRow(c, m, now) { return readCertRow(c, m, now, 'SMIME'); }
+    // 全証明書 TSV の 1 行。証明書プロファイルIDでサーバ / S/MIME を振り分ける。
+    // S/MIME ではないクライアント証明書は nonsmime、それ以外（コード署名など）は nonserver として読み飛ばす。
+    function readAllRow(c, m, now) {
+        var i = m.profile, profile = i >= 0 && i < c.length ? c[i].trim() : '';
+        if (SMIME_PROFILES[profile]) return readCertRow(c, m, now, 'SMIME');
+        if (CLIENT_PROFILES[profile]) return { skip: 'nonsmime' };
+        return readCertRow(c, m, now, 'SERVER');
+    }
+    // 同じ証明書を複数のファイルから読み込んだ場合（全証明書 TSV とサーバ証明書 TSV を両方読み込んだ等）の重複を除く。
+    function dedupe(certs) {
+        var seen = {}, out = [];
+        certs.forEach(function (r) {
+            var id = r.pending ? (r.reqId ? 'p:' + r.reqId : '') : (r.serial ? 's:' + r.serial : '');
+            if (id) { id = (r.kind || 'SERVER') + '|' + id; if (seen[id]) return; seen[id] = 1; }
+            out.push(r);
+        });
+        return out;
+    }
+
+    function readAcmeRow(c, m) {
+        function g(k) { var i = m[k]; return i >= 0 && i < c.length ? c[i].trim() : ''; }
+        var dn = g('dn');
+        if (!dn) return null;
+        var u = parseTime(g('updated')) || parseTime(g('applied'));
+        return { dn: dn, state: g('state'), accountId: g('accountId'), command: g('command'), software: g('software'), t: u ? u.t : 0 };
+    }
+
+    // 主体者DN → アカウント情報。状態=1 の行が1つでもあれば有効とする（acme_report.py と同じ扱い）。
+    function buildAcmeIndex(rows) {
+        var idx = {};
+        rows.forEach(function (r) {
+            var cur = idx[r.dn], active = r.state === '1';
+            if (!cur) { idx[r.dn] = { active: active, state: r.state, accountId: r.accountId, command: r.command, software: r.software, t: r.t }; return; }
+            var better = (active && !cur.active) || (active === cur.active && r.t >= cur.t);
+            if (better) { cur.state = r.state; cur.accountId = r.accountId; cur.command = r.command; cur.software = r.software; cur.t = r.t; }
+            cur.active = cur.active || active;
+        });
+        return idx;
+    }
+
+    // ---- 事案定義 -------------------------------------------------------
+    function idSet(list) {
+        if (!Array.isArray(list) || !list.length) return null;
+        var set = {};
+        list.forEach(function (p) { set[String(p)] = 1; });
+        return set;
+    }
+    function nameSet(list) {
+        if (!Array.isArray(list) || !list.length) return null;
+        var set = {};
+        list.forEach(function (n) { set[String(n)] = 1; });
+        return set;
+    }
+    function numOr(v, dflt) { return v === undefined || v === null || v === '' ? dflt : +v; }
+    function normalizeDef(raw) {
+        raw = raw || {};
+        var a = raw.affected || {};
+        var def = {
+            title: raw.title || '',
+            infoUrl: raw.infoUrl || '',
+            fromT: toT(a.issuedFrom),
+            beforeT: toT(a.issuedBefore),
+            // S/MIME の基準日時（notBefore がこれより前なら対象）。TLS とは別の値。未指定ならサーバの値。
+            smimeBeforeT: toT(a.smimeIssuedBefore),
+            // 対象の発行 CA（Issuer の CN と完全一致で照合する）。未指定なら発行 CA では絞らない。
+            tlsIssuers: nameSet(a.issuers && a.issuers.tls),
+            smimeIssuers: nameSet(a.issuers && a.issuers.smime),
+            // UPKI ではないが同じ事案の影響を受けた CA（表示のためだけに使う）
+            otherIssuers: nameSet(a.issuers && a.issuers.other),
+            // 画面・依頼文に出す案内（事案固有の文言は本体に埋め込まず、事案定義で与える）
+            guidance: Array.isArray(raw.guidance) ? raw.guidance.filter(function (x) { return typeof x === 'string' && x; }) : [],
+            profileIds: idSet(a.profileIds),            // サーバの対象プロファイル（未指定なら全サーバプロファイル）
+            smimeProfileIds: idSet(a.smimeProfileIds),  // S/MIME の対象プロファイル（未指定なら全 S/MIME プロファイル）
+            serialSet: null,
+            ariT: toT(raw.ariStartedAt),
+            ariGraceMs: numOr(raw.ariGraceDays, 3) * DAY,
+            revT: toT(raw.revocationAt),
+            // 失効予定が日付だけ（時刻未定）で与えられたか。表示で時刻を出さないために使う
+            revDateOnly: typeof raw.revocationAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.revocationAt.trim()),
+            autoRenewMs: numOr(raw.autoRenewDaysBeforeExpiry, 30) * DAY,
+            // 申請 TSV 下書きの種類。'renew' = 更新発行申請（旧シリアルを指定）、'new' = 新規発行申請。
+            // 一斉失効の後に失効済みシリアルを指定した更新申請が受け付けられるかは未確認のため切替可能にしている。
+            draftMode: raw.draftMode === 'new' ? 'new' : 'renew',
+            ecCurve: /^[A-Za-z0-9-]+$/.test(raw.ecdsaCurve || '') ? raw.ecdsaCurve : DEFAULT_EC_CURVE,
+            // 再発行で鍵ペアの再生成を求めるか。BR・セコムの CP/CPS（4.6）は同じ鍵での更新を認めており、
+            // 求めるかどうかは UPKI 側の方針。false にすると、同じ鍵の後継も更新発行済みとして扱う。
+            requireNewKey: raw.requireNewKey !== false,
+            warnings: []
+        };
+        if (def.smimeBeforeT === null) def.smimeBeforeT = def.beforeT;
+        var sv = a.serials, format = null, values = null;
+        if (Array.isArray(sv)) values = sv;
+        else if (sv && Array.isArray(sv.values)) { values = sv.values; format = sv.format || null; }
+        if (values && values.length) {
+            def.serialSet = {};
+            var guessed = 0;
+            values.forEach(function (v) {
+                v = String(v).trim();
+                var f = format;
+                if (!f) { f = /^\d+$/.test(v) ? 'dec' : 'hex'; if (f === 'dec') guessed++; }
+                var d = f === 'hex' ? hexToDec(v) : normDec(v);
+                if (d) def.serialSet[d] = 1;
+            });
+            if (guessed) def.warnings.push('シリアル一覧の形式（10進/16進）が指定されていないため、数字のみの ' + guessed + ' 件を 10 進として扱いました。');
+        }
+        def.ready = def.beforeT !== null || def.smimeBeforeT !== null || def.fromT !== null || def.serialSet !== null;
+        return def;
+    }
+
+    // notBefore による判定: 'yes'（対象）/ 'no'（対象外）/ 'amb'（判定不能）。
+    // 条件は「notBefore < 基準日時」（閾値ちょうどは対象外）。比較は UTC の epoch ms で、秒まで扱う。
+    //  - 証明書本体の notBefore（UTC、秒まで）があればそれだけで決める
+    //  - 本体を読めない場合: 処理完了日時（JST、時刻あり）が基準より前なら対象（notBefore は発行完了より後にならない）
+    //  - それも無い場合: TSV の有効開始（日付のみ）が基準日と同じ日なら判定不能
+    function dateAffected(rec, def, B) {
+        var nb = rec.pemNbT !== null && rec.pemNbT !== undefined ? rec.pemNbT : (rec.nbHasTime ? rec.nbT : null);
+        if (def.fromT !== null) {
+            if (nb !== null) { if (nb < def.fromT) return 'no'; }
+            else if (rec.nbT !== null && rec.nbT + DAY <= def.fromT) return 'no';
+        }
+        if (B === null) return 'yes';
+        if (nb !== null) return nb < B ? 'yes' : 'no';
+        if (rec.completedT !== null && rec.completedT < B) return 'yes';
+        if (rec.nbT !== null) {
+            if (rec.nbT >= B) return 'no';
+            if (rec.nbT + DAY <= B) return 'yes';
+        }
+        return 'amb';
+    }
+    // 対象判定。aff: 'yes' / 'no' / 'amb'、why: 判定不能の理由（'time' 発行日時 / 'issuer' 発行 CA）。
+    // excluded / exIssuer: notBefore では対象（または判定不能）だが、プロファイル / 発行 CA が対象条件に無いため対象外としたもの。
+    function affectedDetail(rec, def) {
+        if (def.serialSet) return { aff: def.serialSet[rec.serial] ? 'yes' : 'no', excluded: false };
+        var smime = rec.kind === 'SMIME';
+        var d = dateAffected(rec, def, smime ? def.smimeBeforeT : def.beforeT);
+        if (d === 'no') return { aff: 'no', excluded: false };
+        var issuers = smime ? def.smimeIssuers : def.tlsIssuers;
+        if (issuers) {
+            if (!rec.issuerCN) return { aff: 'amb', why: 'issuer', excluded: false };
+            if (!issuers[rec.issuerCN]) return { aff: 'no', excluded: false, exIssuer: rec.issuerCN };
+        }
+        var pids = smime ? def.smimeProfileIds : def.profileIds;
+        if (pids && rec.profile && !pids[rec.profile]) return { aff: 'no', excluded: true };
+        return { aff: d, why: d === 'amb' ? 'time' : '', excluded: false };
+    }
+    function affectedOf(rec, def) { return affectedDetail(rec, def).aff; }
+    // 証明書 1 枚の判定（事案の区分）。
+    //   'reissue'      再発行が必要（対象で、未満了かつ未失効）
+    //   'no-action'    対象だが対応不要（why: 'revoked' 失効済み / 'expired' 満了済み）
+    //   'not-affected' 対象外（発行 CA が対象外、または notBefore が基準日時以降）
+    //   'unknown'      判定不能（why: 'issuer' 発行 CA を確認できない / 'time' 発行日時を確認できない）
+    function judgeCert(rec, def, now) {
+        var d = affectedDetail(rec, def);
+        if (d.aff === 'no') return { verdict: 'not-affected', why: d.exIssuer ? 'issuer' : '' };
+        if (rec.revoked) return { verdict: 'no-action', why: 'revoked' };
+        if (rec.naT !== null && rec.naT !== undefined && rec.naT < now) return { verdict: 'no-action', why: 'expired' };
+        if (d.aff === 'amb') return { verdict: 'unknown', why: d.why };
+        return { verdict: 'reissue', why: '' };
+    }
+
+    // ---- 分類 -----------------------------------------------------------
+    var CLASS_ORDER = { C1: 0, C2: 1, D: 2, B: 3, A: 4 };
+    var REASONS = {
+        'same-key': '修正後に発行された証明書がありますが、旧証明書と同じ鍵で発行されています。新しい鍵ペアでの再発行が必要です。',
+        'key-unknown': '修正後に発行された証明書がありますが、証明書本体を読み取れないため、旧証明書と別の鍵で発行されたかを確認できません。',
+        'boundary': '証明書本体を読み取れず、TSV の有効開始が基準日と同じ日のため、対象かどうかを判定できません。証明書の notBefore を確認してください。',
+        'issuer-unknown': '証明書本体を読み取れないため、発行 CA を確認できず、対象かどうかを判定できません。証明書の発行者を確認してください。',
+        'partial': '修正後に発行された証明書がありますが、dNSName が旧証明書の全ホスト名を含んでいません。不足分の再発行が必要か確認してください。',
+        'partial-smime': '修正後に発行された証明書がありますが、メールアドレスが旧証明書のものをすべては含んでいません。不足分の再発行が必要か確認してください。',
+        'pending': '発行・更新申請が処理中です。完了後に TSV を取得し直して確認してください。',
+        'acme-missing': 'ACME 発行ですが、ACME 情報 TSV に該当する主体者DN がありません。'
+    };
+
+    function covers(big, small) {
+        var set = {};
+        big.forEach(function (n) { set[n] = 1; });
+        for (var i = 0; i < small.length; i++) if (!set[small[i]]) return false;
+        return true;
+    }
+    function issuedT(r) {
+        if (r.pemNbT !== null && r.pemNbT !== undefined) return r.pemNbT;
+        if (r.nbT !== null) return r.nbT;
+        return r.completedT;
+    }
+
+    // input: { certs: [レコード（サーバ・S/MIME 混在可）], acme: [ACME行] | null, def: normalizeDef の結果, now: epoch ms }
+    function classify(input) {
+        var def = input.def, now = input.now, acmeIdx = input.acme ? buildAcmeIndex(input.acme) : null;
+        var groups = {}, order = [], validCerts = 0, validAffected = 0, expired = 0, notYet = 0;
+        var excluded = { SERVER: {}, SMIME: {} };   // プロファイルが対象条件に無いため対象外とした有効な証明書（プロファイル別）
+        var issuerExcluded = { SERVER: {}, SMIME: {} };   // 発行 CA が対象条件に無いため対象外とした有効な証明書（CA 別）
+        // 対象だが対応不要（失効済み・満了済み）の証明書の枚数
+        var noAction = { SERVER: { revoked: 0, expired: 0 }, SMIME: { revoked: 0, expired: 0 } };
+
+        function group(r) {
+            var k = r.key || r.dn;
+            if (!groups[k]) { groups[k] = { key: k, kind: r.kind || 'SERVER', dn: r.dn, valid: [], pending: [] }; order.push(k); }
+            return groups[k];
+        }
+        var bySerialOld = {};   // 旧シリアル → 後継（有効・対象外）
+        input.certs.forEach(function (r) {
+            if (r.pending) { group(r).pending.push(r); return; }
+            var kind = r.kind === 'SMIME' ? 'SMIME' : 'SERVER';
+            if (r.revoked || r.naT < now) {
+                if (!r.revoked) expired++;
+                var j = judgeCert(r, def, now);
+                if (j.verdict === 'no-action') noAction[kind][j.why]++;
+                return;
+            }
+            if (r.nbT !== null && r.nbT > now) { notYet++; return; }
+            var c = Object.assign({}, r), d = affectedDetail(r, def);
+            c.aff = d.aff; c.ambWhy = d.why || '';
+            if (d.excluded) { var ex = excluded[kind]; ex[r.profile] = (ex[r.profile] || 0) + 1; }
+            if (d.exIssuer) { var ei = issuerExcluded[kind]; ei[d.exIssuer] = (ei[d.exIssuer] || 0) + 1; }
+            c.issuedT = issuedT(r);
+            validCerts++;
+            if (c.aff !== 'no') validAffected++;
+            else if (c.oldSerial) bySerialOld[c.oldSerial] = c;
+            group(r).valid.push(c);
+        });
+
+        var servers = [];
+        order.forEach(function (key) {
+            var g = groups[key], dn = g.dn, smime = g.kind === 'SMIME';
+            if (!g.valid.length) return;
+            g.valid.sort(function (x, y) { return (y.issuedT || 0) - (x.issuedT || 0); });
+            var ok = g.valid.filter(function (c) { return c.aff === 'no'; });
+            var bad = g.valid.filter(function (c) { return c.aff !== 'no'; });
+            var newest = g.valid[0];
+            var acme = acmeIdx && !smime ? (acmeIdx[dn] || null) : null;
+            var names = [], seen = {};
+            g.valid.forEach(function (c) { c.names.forEach(function (n) { if (!seen[n]) { seen[n] = 1; names.push(n); } }); });
+            var hasAcme = g.valid.some(function (c) { return c.acme; });
+            var hasManual = g.valid.some(function (c) { return !c.acme; });
+
+            // 対象証明書ごとの後継。同じ鍵での再発行は不可なので、対象証明書と同じ公開鍵の証明書は後継として認めない。
+            var badKeys = {};
+            bad.forEach(function (c) { if (c.spki256) badKeys[c.spki256] = 1; });
+            function keyStatus(c, s) {
+                if (!def.requireNewKey) return '';
+                if (!c.spki256 || !s.spki256) return 'unknown';
+                return badKeys[s.spki256] ? 'same' : '';
+            }
+            bad.forEach(function (c) {
+                var cands = [], linked = bySerialOld[c.serial];
+                if (linked) cands.push({ s: linked, level: 'linked' });
+                ok.forEach(function (o) { if (o !== linked && covers(o.names, c.names)) cands.push({ s: o, level: 'dn' }); });
+                var pick = null, issue = '', i;
+                for (i = 0; i < cands.length && !pick; i++) if (keyStatus(c, cands[i].s) === '') pick = cands[i];
+                for (i = 0; i < cands.length && !pick; i++) if (keyStatus(c, cands[i].s) === 'unknown') { pick = cands[i]; issue = 'unknown'; }
+                if (!pick && cands.length) { pick = cands[0]; issue = 'same'; }
+                if (!pick && ok.length) pick = { s: ok[0], level: 'partial' };
+                c.succ = pick ? pick.s : null; c.succLevel = pick ? pick.level : ''; c.keyIssue = issue;
+            });
+            function covered(c) { return (c.succLevel === 'linked' || c.succLevel === 'dn') && !c.keyIssue; }
+
+            var cls, reason = '', reasons = [], flags = [];
+            var uncovered = bad.filter(function (c) { return !covered(c); });
+            var amb = uncovered.filter(function (c) { return c.aff === 'amb'; });
+            var B = smime ? def.smimeBeforeT : def.beforeT;
+            var newPending = g.pending.filter(function (p) { return B === null || p.requestedT === null || p.requestedT >= B; });
+
+            if (!bad.length) {
+                cls = 'A';
+            } else if (!uncovered.length) {
+                cls = 'B';
+                if (bad.every(function (c) { return c.succ.unfetched; })) flags.push('successor-unfetched');
+            } else if (uncovered.some(function (c) { return c.keyIssue === 'same'; })) {
+                cls = 'D'; reason = 'same-key';
+            } else if (uncovered.some(function (c) { return c.keyIssue === 'unknown'; })) {
+                cls = 'D'; reason = 'key-unknown';
+            } else if (amb.length) {
+                cls = 'D'; reason = amb.some(function (c) { return c.ambWhy === 'issuer'; }) ? 'issuer-unknown' : 'boundary';
+            } else if (uncovered.some(function (c) { return c.succLevel === 'partial'; })) {
+                cls = 'D'; reason = 'partial';
+            } else if (newPending.length) {
+                cls = 'D'; reason = 'pending';
+            } else if (smime) {
+                cls = 'C1';
+            } else if (hasAcme && hasManual && !newest.acme) {
+                // ACME の証明書より後に手動で発行されている。どちらの方法で再発行するかを決められない
+                cls = 'D'; reason = 'mixed';
+                reasons.push('ACME 発行と手動発行の証明書が併存しており、最新は手動発行です。サーバで使用中の証明書を確認し、該当する方法で再発行してください。');
+            } else if (!newest.acme) {
+                cls = 'C1';
+            } else if (acmeIdx && !acme) {
+                cls = 'D'; reason = 'acme-missing';
+            } else if (acme && !acme.active) {
+                cls = 'D'; reason = 'acme-inactive';
+                reasons.push('ACME 発行ですが、ACME アカウントが有効ではありません（状態 ' + acme.state + '）。ACME 利用情報の再申請、または手動での更新発行が必要です。');
+            } else {
+                cls = 'C2';
+                // ACME に移行済みで、移行前の手動発行（CSR）の証明書が有効期限内に残っている
+                if (hasManual) {
+                    flags.push('manual-remaining');
+                    reasons.push('移行前の手動発行（CSR）の証明書も有効なまま残っています。同じ主体者DNで手動の証明書を使い続けているサーバが無いか確認してください。');
+                }
+                if (!acmeIdx) reasons.push('ACME 情報 TSV が未読込のため、アカウントの状態は未確認です。');
+            }
+            if (reason && !reasons.length) reasons.push(REASONS[reason === 'partial' && smime ? 'partial-smime' : reason]);
+            if (reason === 'same-key' && newest.acme) reasons.push('ACME クライアントが秘密鍵を使い回す設定になっている可能性があります（certbot の reuse_key や、--csr で固定の CSR を渡している場合、acme.sh の既定動作など）。新しい鍵で発行されるよう設定を変えてから、強制更新を実行してください。');
+
+            // 補助フラグ
+            if (cls === 'C1' && acme && acme.active) flags.push('acme-available');
+            var newestBad = bad.length ? bad[0] : null;
+            if (newestBad && (cls === 'C1' || cls === 'C2' || cls === 'D')) {
+                if (def.revT !== null && newestBad.naT <= def.revT) flags.push('expires-before-revocation');
+                else if (def.revT !== null && newestBad.acme && newestBad.naT - def.autoRenewMs <= def.revT) flags.push('auto-renew-likely');
+            }
+            if (cls === 'C2' && def.ariT !== null && now >= def.ariT + def.ariGraceMs) flags.push('ari-suspect');
+
+            var succ = null;
+            if (bad.length && bad[0].succ) {
+                succ = { serial: bad[0].succ.serial, serialHex: decToHex(bad[0].succ.serial), fp256: bad[0].succ.fp256 || '', level: bad[0].succLevel,
+                         issuedT: bad[0].succ.issuedT, unfetched: !!bad[0].succ.unfetched };
+            }
+            var keyIssue = uncovered.some(function (c) { return c.keyIssue === 'same'; }) ? 'same'
+                         : (uncovered.some(function (c) { return c.keyIssue === 'unknown'; }) ? 'unknown' : '');
+            servers.push({
+                kind: smime ? 'SMIME' : 'SERVER', key: key,
+                dn: dn, cn: cnOf(dn) || names[0] || '', org: orgOf(dn), domainId: newest.domainId,
+                cls: cls, reason: reason, reasons: reasons, flags: flags, keyIssue: keyIssue,
+                route: hasAcme && hasManual ? 'mixed' : (hasAcme ? 'acme' : 'manual'),
+                adminName: newest.adminName, adminDept: newest.adminDept, adminMail: newest.adminMail, software: newest.software,
+                userName: newest.userName || '', userDept: newest.userDept || '', userMail: newest.userMail || '', dlMethod: newest.dlMethod || '',
+                names: names, nValid: g.valid.length, nAffected: bad.length,
+                serial: newest.serial, serialHex: decToHex(newest.serial), profile: newest.profile,
+                issuedT: newest.issuedT, naT: newest.naT, fp256: newest.fp256 || '',
+                renew: newestBad ? { serial: newestBad.serial, profile: newestBad.profile, fqdn: newestBad.adminFqdn, dnsRaw: newestBad.dnsRaw } : null,
+                successor: succ,
+                acme: acme ? { active: acme.active, state: acme.state, accountId: acme.accountId, command: acme.command } : null,
+                certs: g.valid.map(function (c) {
+                    return { serial: c.serial, serialHex: decToHex(c.serial), issuedT: c.issuedT, completedT: c.completedT, naT: c.naT,
+                             acme: c.acme, aff: c.aff, state: c.state, unfetched: !!c.unfetched, profile: c.profile, reqId: c.reqId, fp256: c.fp256 || '',
+                             succLevel: c.succLevel || '', succSerialHex: c.succ ? decToHex(c.succ.serial) : '', keyIssue: c.keyIssue || '', names: c.names };
+                })
+            });
+        });
+
+        servers.sort(function (x, y) {
+            return (x.kind === y.kind ? 0 : (x.kind === 'SERVER' ? -1 : 1)) ||
+                   (CLASS_ORDER[x.cls] - CLASS_ORDER[y.cls]) ||
+                   (x.adminMail < y.adminMail ? -1 : x.adminMail > y.adminMail ? 1 : 0) ||
+                   (x.cn < y.cn ? -1 : x.cn > y.cn ? 1 : 0);
+        });
+        function countOf(list) {
+            var c = { A: 0, B: 0, C1: 0, C2: 0, D: 0 };
+            list.forEach(function (s) { c[s.cls]++; });
+            return c;
+        }
+        var counts = countOf(servers), byKind = {};
+        ['SERVER', 'SMIME'].forEach(function (k) {
+            var list = servers.filter(function (s) { return s.kind === k; }), c = countOf(list);
+            byKind[k] = { counts: c, servers: list.length, target: c.B + c.C1 + c.C2 + c.D };
+        });
+        return {
+            servers: servers,
+            summary: {
+                now: now, counts: counts, servers: servers.length,
+                target: counts.B + counts.C1 + counts.C2 + counts.D,
+                byKind: byKind, profileExcluded: excluded, issuerExcluded: issuerExcluded, noAction: noAction,
+                validCerts: validCerts, validAffectedCerts: validAffected,
+                expiredCerts: expired, notYetValidCerts: notYet, acmeLoaded: !!acmeIdx
+            }
+        };
+    }
+
+
+    // ====================================================================
+    // 段階 2: 表示ラベル、フィンガープリント、出力（一覧・申請下書き・コマンド・ZIP）、進捗
+    // ====================================================================
+    var CLASSES = {
+        C1: { label: '要再発行・手動 (CSR)', short: '要再発行・手動', action: '鍵ペアを新しく生成して CSR を作成し、更新発行申請 → 取得 → サーバで入替。既存の鍵・CSR は使えません。' },
+        C2: { label: '要再発行・ACME', short: '要再発行・ACME', action: 'ACME クライアントで強制更新を実行してください（例: certbot renew --force-renewal）。ARI に対応した ACME クライアント（certbot 4.1.0 以降など）は自動で更新される場合がありますが、確実に失効前に更新するため、強制更新を実行してください。' },
+        D:  { label: '要確認', short: '要確認', action: '' },
+        B:  { label: '更新発行済み（失効申請不要）', short: '更新発行済み', action: '再発行は不要です。サーバの証明書が新しいものに入れ替わっているかを確認してください。旧証明書の失効申請は不要です（後日一括で失効されます）。' },
+        A:  { label: '対象外', short: '対象外', action: '対応不要（有効な証明書はすべて対象外です）。' }
+    };
+    var FLAGS = {
+        'manual-remaining': { label: '旧手動証明書あり', title: 'ACME に移行済みですが、移行前の手動発行（CSR）の証明書が有効期限内に残っています。同じ主体者DNで手動の証明書を使い続けているサーバが無いか確認してください。' },
+        'acme-available': { label: 'ACME 移行可', title: '同じ主体者DNに有効な ACME アカウントがあります。ACME での発行に切り替えられます。' },
+        'expires-before-revocation': { label: '失効前に満了', title: '失効予定日より前に有効期限が切れます。通常の更新として対応できます。' },
+        'auto-renew-likely': { label: '自動更新見込み', title: 'ACME の通常の更新時期が失効予定日より前に来る見込みです。' },
+        'ari-suspect': { label: 'ARI 非対応の可能性', title: 'ARI による更新指示の開始後も更新されていません。クライアントが ARI に対応していない可能性があります。', hot: true },
+        'successor-unfetched': { label: '新証明書 未取得', title: '新しい証明書は発行済みですが、取得が完了していません。', hot: true }
+    };
+    var SUCC = { linked: '更新申請で紐付け', dn: '主体者DN・dNSName 一致', partial: 'dNSName 不足' };
+    var ROUTES = { acme: 'ACME', manual: '手動 (CSR)', mixed: '併存' };
+    // S/MIME 用の表示（ACME が無いので C2 は使わない）
+    var SMIME_CLASSES = {
+        C1: { label: '要再発行', short: '要再発行', action: '更新発行申請を行い、利用者が新しい証明書を取得してメールソフトに設定します。旧証明書の秘密鍵（PKCS#12 ファイル）は削除しないでください。' },
+        D:  CLASSES.D,
+        B:  { label: '更新発行済み（失効申請不要）', short: '更新発行済み', action: '再発行は不要です。利用者のメールソフトが新しい証明書に切り替わっているかを確認してください。旧証明書の秘密鍵（PKCS#12 ファイル）は削除しないでください。' },
+        A:  CLASSES.A
+    };
+    var KINDS = { SERVER: 'サーバ', SMIME: 'S/MIME' };
+    var KEY_ISSUE = { same: '旧証明書と同じ鍵', unknown: '確認不能' };
+    function classInfo(s) { return (s.kind === 'SMIME' ? SMIME_CLASSES : CLASSES)[s.cls] || CLASSES[s.cls]; }
+    // mode: 事案定義の draftMode（'new' のときは「更新発行申請」を「新規発行申請」と表記する）
+    // 失効予定の表示（日付だけで与えられた場合は時刻を出さない）
+    function revLabel(def) {
+        if (def.revT === null) return '';
+        var d = new Date(def.revT + JST), wd = '日月火水木金土'.charAt(d.getUTCDay());
+        var ja = d.getUTCFullYear() + '年' + (d.getUTCMonth() + 1) + '月' + d.getUTCDate() + '日（' + wd + '）';
+        return def.revDateOnly ? ja : ja + ' ' + fmt(def.revT, true).slice(11) + '（日本時間）';
+    }
+    function workOf(s, mode) {
+        var t = s.cls === 'D' ? s.reasons.join(' ') : classInfo(s).action;
+        return mode === 'new' ? t.replace(/更新発行申請/g, '新規発行申請') : t;
+    }
+
+    // ---- SHA-256（証明書のフィンガープリント用。Web Crypto が使えない環境でも動くよう自前実装）----
+    var SHA_K = [], SHA_H = [];
+    (function () {
+        function frac(x) { return ((x - Math.floor(x)) * 4294967296) | 0; }
+        for (var n = 2, i = 0; i < 64; n++) {
+            var prime = true;
+            for (var f = 2; f * f <= n; f++) if (n % f === 0) { prime = false; break; }
+            if (!prime) continue;
+            if (i < 8) SHA_H[i] = frac(Math.pow(n, 1 / 2));
+            SHA_K[i++] = frac(Math.pow(n, 1 / 3));
+        }
+    })();
+    function sha256Hex(bytes) {
+        var len = bytes.length, total = ((len + 9 + 63) >> 6) << 6, m = new Uint8Array(total);
+        m.set(bytes); m[len] = 0x80;
+        var bits = len * 8;
+        m[total - 4] = bits >>> 24; m[total - 3] = bits >>> 16; m[total - 2] = bits >>> 8; m[total - 1] = bits;
+        m[total - 5] = Math.floor(len / 536870912);
+        var h = SHA_H.slice(), w = new Int32Array(64);
+        for (var off = 0; off < total; off += 64) {
+            var i, a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+            for (i = 0; i < 16; i++) w[i] = (m[off + i * 4] << 24) | (m[off + i * 4 + 1] << 16) | (m[off + i * 4 + 2] << 8) | m[off + i * 4 + 3];
+            for (i = 16; i < 64; i++) {
+                var x = w[i - 15], y = w[i - 2];
+                var s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+                var s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+                w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+            }
+            for (i = 0; i < 64; i++) {
+                var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+                var t1 = (hh + S1 + ((e & f) ^ (~e & g)) + SHA_K[i] + w[i]) | 0;
+                var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+                var t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+                hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+            }
+            h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+            h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + hh) | 0;
+        }
+        return h.map(function (v) { return ('00000000' + (v >>> 0).toString(16)).slice(-8); }).join('').toUpperCase();
+    }
+    // PEM（先頭の 1 枚）の DER に対する SHA-256。読めなければ空文字。
+    function pemSha256(pem) {
+        try {
+            var m = /-----BEGIN [^-]+-----([\s\S]*?)-----END/.exec(pem);
+            var b64 = (m ? m[1] : pem).replace(/[^A-Za-z0-9+\/]/g, '');
+            b64 = b64.slice(0, b64.length - (b64.length % 4 === 1 ? 1 : 0));
+            var bin = atob(b64), b = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+            if (b.length < 64 || b[0] !== 0x30) return '';
+            return sha256Hex(b);
+        } catch (e) { return ''; }
+    }
+    function colons(hex) { return hex ? hex.replace(/(..)(?=.)/g, '$1:') : ''; }
+
+    // ---- 文字コード・ZIP ------------------------------------------------
+    function utf8(s) { return new TextEncoder().encode(s); }
+    var sjisMap = null;
+    // Shift_JIS への変換表を、ブラウザ内蔵のデコーダから逆引きで作る（外部の変換表を持たない）。
+    function buildSjisMap() {
+        var dec = new TextDecoder('shift_jis'), map = {}, pair = new Uint8Array(2);
+        for (var hi = 0x81; hi <= 0xFC; hi++) {
+            if (hi > 0x9F && hi < 0xE0) continue;
+            for (var lo = 0x40; lo <= 0xFC; lo++) {
+                if (lo === 0x7F) continue;
+                pair[0] = hi; pair[1] = lo;
+                var ch = dec.decode(pair);
+                if (ch.length === 1 && ch !== '\uFFFD' && !(ch in map)) map[ch] = (hi << 8) | lo;
+            }
+        }
+        return map;
+    }
+    function sjisEncode(str) {
+        if (!sjisMap) sjisMap = buildSjisMap();
+        var out = new Uint8Array(str.length * 2), n = 0, lost = 0;
+        for (var i = 0; i < str.length; i++) {
+            var c = str.charCodeAt(i);
+            if (c < 0x80) out[n++] = c;
+            else if (c >= 0xFF61 && c <= 0xFF9F) out[n++] = c - 0xFF61 + 0xA1;
+            else {
+                var v = sjisMap[str.charAt(i)];
+                if (v) { out[n++] = v >> 8; out[n++] = v & 0xFF; }
+                else { out[n++] = 0x3F; lost++; if (c >= 0xD800 && c <= 0xDBFF) i++; }
+            }
+        }
+        return { bytes: out.subarray(0, n), lost: lost };
+    }
+    var crcTable = null;
+    function crc32(b) {
+        if (!crcTable) {
+            crcTable = [];
+            for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; }
+        }
+        var crc = 0xFFFFFFFF;
+        for (var i = 0; i < b.length; i++) crc = crcTable[(crc ^ b[i]) & 0xFF] ^ (crc >>> 8);
+        return (crc ^ 0xFFFFFFFF) >>> 0;
+    }
+    // 無圧縮の ZIP。files: [{ name, data: Uint8Array }]。ファイル名は UTF-8。
+    function zip(files, now) {
+        var d = new Date((now || 0) + JST);
+        var dosTime = (d.getUTCHours() << 11) | (d.getUTCMinutes() << 5) | (d.getUTCSeconds() >> 1);
+        var dosDate = ((Math.max(1980, d.getUTCFullYear()) - 1980) << 9) | ((d.getUTCMonth() + 1) << 5) | d.getUTCDate();
+        var parts = [], central = [], offset = 0;
+        function header(sig, f, extra) {
+            var h = new Uint8Array(extra), v = new DataView(h.buffer), p = 0;
+            v.setUint32(p, sig, true); p += 4;
+            if (sig === 0x02014b50) { v.setUint16(p, 20, true); p += 2; }
+            v.setUint16(p, 20, true); v.setUint16(p + 2, 0x0800, true); v.setUint16(p + 4, 0, true);
+            v.setUint16(p + 6, dosTime, true); v.setUint16(p + 8, dosDate, true);
+            v.setUint32(p + 10, f.crc, true); v.setUint32(p + 14, f.data.length, true); v.setUint32(p + 18, f.data.length, true);
+            v.setUint16(p + 22, f.nameBytes.length, true); v.setUint16(p + 24, 0, true);
+            if (sig === 0x02014b50) v.setUint32(42, f.offset, true);   // ローカルヘッダの位置
+            return h;
+        }
+        files.forEach(function (file) {
+            var f = { data: file.data, nameBytes: utf8(file.name), crc: crc32(file.data), offset: offset };
+            var local = header(0x04034b50, f, 30);
+            parts.push(local, f.nameBytes, f.data);
+            offset += local.length + f.nameBytes.length + f.data.length;
+            central.push(header(0x02014b50, f, 46), f.nameBytes);
+        });
+        var cdSize = central.reduce(function (a, x) { return a + x.length; }, 0);
+        var end = new Uint8Array(22), ev = new DataView(end.buffer);
+        ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
+        ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
+        var all = parts.concat(central, [end]), out = new Uint8Array(offset + cdSize + 22), p = 0;
+        all.forEach(function (x) { out.set(x, p); p += x.length; });
+        return out;
+    }
+
+    // ---- 一覧 TSV -------------------------------------------------------
+    var LIST_HEAD = ['種別', '分類', '必要な作業・理由', 'CN', 'ホスト名・メールアドレス', '主体者DN', '発行方法', '利用管理者氏名', '利用管理者所属', '利用管理者mail', 'ドメインID',
+        '最新証明書の発行', '有効期限', 'シリアル番号(16進)', 'シリアル番号(10進)', 'SHA-256フィンガープリント', '有効な証明書数', 'うち対象',
+        '新証明書シリアル(16進)', '新証明書SHA-256', '新証明書の判定根拠', '新証明書の鍵', 'フラグ', 'ACMEアカウント', '利用者氏名', '利用者mail', '前回の分類'];
+    function listTsv(servers, mode) {
+        var lines = [LIST_HEAD.join('\t')];
+        servers.forEach(function (s) {
+            lines.push([KINDS[s.kind] || '', classInfo(s).label, workOf(s, mode), s.cn, s.names.join(','), s.dn, s.kind === 'SMIME' ? '' : ROUTES[s.route], s.adminName, s.adminDept, s.adminMail, s.domainId,
+                fmt(s.issuedT, true), fmt(s.naT), s.serialHex, s.serial, s.fp256, s.nValid, s.nAffected,
+                s.successor ? s.successor.serialHex : '', s.successor ? s.successor.fp256 : '', s.successor ? SUCC[s.successor.level] : '',
+                KEY_ISSUE[s.keyIssue] || '',
+                s.flags.map(function (f) { return FLAGS[f] ? FLAGS[f].label : f; }).join(','),
+                s.acme ? (s.acme.active ? '有効' : '無効') : '', s.userName || '', s.userMail || '',
+                s.prev && s.prev !== s.cls ? (CLASSES[s.prev] ? CLASSES[s.prev].label : s.prev) : ''
+            ].map(function (v) { return String(v === null || v === undefined ? '' : v).replace(/[\t\r\n]+/g, ' '); }).join('\t'));
+        });
+        return '\uFEFF' + lines.join('\r\n') + '\r\n';
+    }
+
+    // ---- 申請 TSV 下書き（サーバ証明書。13 列・ヘッダなし・CSR 欄は空）----
+    // mode 'renew': 更新発行申請（4 列目に旧証明書のシリアル番号）。'new': 新規発行申請（4 列目は空）。
+    // 列定義は upki-tsv-builder の server-renew / server-issue に合わせている。
+    // S/MIME（クライアント証明書）の申請 TSV は、フォーマットを確認できるまで出力しない。
+    function draftRow(s, mode) {
+        var r = s.renew, row = ['', '', '', '', '', '', '', '', '', '', '', '', ''];
+        row[0] = s.dn; row[1] = r.profile || '3'; row[3] = mode === 'new' ? '' : r.serial;
+        row[7] = s.adminName; row[8] = s.adminDept; row[9] = s.adminMail; row[10] = r.fqdn || s.cn;
+        row[11] = s.software; row[12] = r.dnsRaw;
+        return row.map(function (v) { return String(v || '').replace(/[\t\r\n]+/g, ' '); }).join('\t');
+    }
+    // 1 ファイル max 件以内に分割する。同じ利用管理者の分はできるだけ同じファイルにまとめる。
+    function splitDraft(servers, max) {
+        max = max || 99;
+        var groups = {}, order = [];
+        servers.forEach(function (s) {
+            if (s.cls !== 'C1' || !s.renew || s.kind === 'SMIME') return;
+            var k = s.adminMail || '';
+            if (!groups[k]) { groups[k] = []; order.push(k); }
+            groups[k].push(s);
+        });
+        var files = [], cur = [];
+        order.forEach(function (k) {
+            var g = groups[k];
+            if (cur.length && cur.length + g.length > max) { files.push(cur); cur = []; }
+            for (var i = 0; i < g.length; i++) {
+                if (cur.length === max) { files.push(cur); cur = []; }
+                cur.push(g[i]);
+            }
+        });
+        if (cur.length) files.push(cur);
+        return files;
+    }
+    function draftFiles(servers, prefix, mode) {
+        var lost = 0, out = splitDraft(servers).map(function (chunk, i, all) {
+            var enc = sjisEncode(chunk.map(function (s) { return draftRow(s, mode); }).join('\r\n') + '\r\n');
+            lost += enc.lost;
+            var no = all.length > 1 ? '_' + ('0' + (i + 1)).slice(-2) : '';
+            return { name: prefix + (mode === 'new' ? '新規発行申請' : '更新申請') + '_下書き' + no + '（CSR未記入・' + chunk.length + '件）.tsv', data: enc.bytes };
+        });
+        return { files: out, lost: lost };
+    }
+
+    // ---- コマンド例 -----------------------------------------------------
+    function splitDn(dn) {
+        var parts = [], cur = '';
+        for (var i = 0; i < dn.length; i++) {
+            var ch = dn.charAt(i);
+            if (ch === '\\' && i + 1 < dn.length) { cur += ch + dn.charAt(++i); }
+            else if (ch === ',') { parts.push(cur.trim()); cur = ''; }
+            else cur += ch;
+        }
+        if (cur.trim()) parts.push(cur.trim());
+        return parts;
+    }
+    function shq(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+    function fileBase(cn) { return (cn || 'server').replace(/[^A-Za-z0-9.-]/g, '_'); }
+    // TSV の主体者DN（CN が先頭）を openssl の -subj（C が先頭）に並べ替える。
+    function subjOf(dn) {
+        var parts = splitDn(dn);
+        if (/^CN=/i.test(parts[0] || '')) parts.reverse();
+        return '/' + parts.map(function (p) { return p.replace(/\\,/g, ',').replace(/([\/+])/g, '\\$1'); }).join('/');
+    }
+    function isEc(s) { return (s.renew ? s.renew.profile : s.profile) === '11'; }
+    function csrCommand(s, def) {
+        var base = fileBase(s.cn), ec = isEc(s), curve = (def && def.ecCurve) || DEFAULT_EC_CURVE;
+        return ['# ' + s.cn + (ec ? '（ECDSA ' + curve + '）' : '（RSA 2048 ビット）'),
+            'openssl req -new -newkey ' + (ec ? 'ec -pkeyopt ec_paramgen_curve:' + curve : 'rsa:2048') + ' -nodes \\',
+            '  -keyout ' + shq(base + '.key') + ' -out ' + shq(base + '.csr') + ' \\',
+            '  -subj ' + shq(subjOf(s.dn)),
+            '# 申請 TSV の CSR 欄に入れる 1 行形式（BEGIN/END 行と改行を除いたもの）',
+            'grep -v "^-----" ' + shq(base + '.csr') + ' | tr -d "\\r\\n"; echo'].join('\n');
+    }
+    function hostOf(s) { return s.cn; }
+    function checkCommand(s) {
+        var h = hostOf(s);
+        return 'openssl s_client -connect ' + h + ':443 -servername ' + h + ' </dev/null 2>/dev/null \\\n' +
+               '  | openssl x509 -noout -serial -dates -fingerprint -sha256';
+    }
+    // def.requireNewKey が真なら、新しい鍵で発行させる指定（--no-reuse-key）と、鍵を使い回す設定の確認を入れる。
+    // --server は付けない（renew は初回発行時の設定を引き継ぐ。UPKI のマニュアル 4-2-1 節の例と揃える）。
+    function acmeCommands(s, def) {
+        var newKey = !def || def.requireNewKey, name = s.cn;
+        var conf = '/etc/letsencrypt/renewal/' + fileBase(name) + '.conf';
+        return ['# ' + s.cn,
+            '# --- certbot の場合 ---',
+            '# 1. 証明書名（Certificate Name）を確認する。多くの場合は CN と同じです。違う場合は以下の ' + shq(name) + ' を書き換えてください',
+            'sudo certbot certificates',
+            '# 2. UPKI の ACME サーバの証明書か' + (newKey ? '、鍵を使い回す設定になっていないか' : '') + 'を確認する',
+            '#    server = https://secomtrust-acme.com/acme/ であること' + (newKey ? '、reuse_key = True になっていないこと' : ''),
+            'sudo grep -E ' + shq('^(server|reuse_key)') + ' ' + shq(conf),
+            '# 3. ' + (newKey ? '新しい鍵で' : '') + '強制更新する',
+            'sudo certbot renew --force-renewal' + (newKey ? ' --no-reuse-key' : '') + ' --cert-name ' + shq(name),
+            newKey ? '#    古い certbot で --no-reuse-key がエラーになる場合は、手順 2 で reuse_key が True でないことを確認し、--no-reuse-key を外して実行してください' : null,
+            '# --- acme.sh の場合' + (isEc(s) ? '（ECDSA の証明書は --ecc が必要）' : '') + ' ---',
+            'acme.sh --renew -d ' + shq(s.cn) + (isEc(s) ? ' --ecc' : '') + ' --force'].filter(function (x) { return x !== null; }).join('\n');
+    }
+    function commandsOf(s, def) {
+        var out = [];
+        if (s.kind === 'SMIME') return out;   // S/MIME の鍵の作り方は発行方式に依存するため、コマンド例は出さない
+        if (s.cls === 'C1' || (s.cls === 'D' && s.route !== 'acme')) out.push({ title: '鍵ペアと CSR の作成（既存の鍵・CSR は使えません）', text: csrCommand(s, def) });
+        if (s.cls === 'C2' || (s.cls === 'D' && s.route !== 'manual')) out.push({ title: 'ACME クライアントでの強制更新', text: acmeCommands(s, def) });
+        if (s.cls !== 'A') out.push({ title: 'サーバで稼働中の証明書の確認', text: checkCommand(s) });
+        return out;
+    }
+
+    // ---- 作業依頼パック -------------------------------------------------
+    var NOTE_ACME = [
+        '【ACME をお使いの場合】',
+        '・ACME クライアントで強制更新を実行してください（例: certbot renew --force-renewal）。',
+        '・' + 'ARI に対応した ACME クライアント（certbot 4.1.0 以降など）は自動で更新される場合がありますが、確実に失効前に更新するため、強制更新を実行してください。',
+        '・強制更新を多数のサーバで行う場合は、一度に実行せず分けて実行してください。'
+    ].join('\r\n');
+    var NOTE_ACME_KEY = [
+        '・今回は鍵ペアの再生成が必要です。秘密鍵を使い回す設定（certbot の reuse_key、acme.sh の既定動作など）のままでは、',
+        '  更新されても鍵が変わりません。certbot では下の例の --no-reuse-key で新しい鍵になり、この指定は以後の自動更新にも引き継がれます。',
+        '  acme.sh では --always-force-new-domain-key を指定してください（詳細は各クライアントの公式文書を参照）。'
+    ].join('\r\n');
+
+    var NOTE_SMIME_KEY = '旧証明書の秘密鍵（PKCS#12 ファイル）は削除しないでください。過去に受信した暗号化メールの復号に必要です。';
+    function requestText(admin, list, def, now) {
+        var srv = list.filter(function (s) { return s.kind !== 'SMIME'; }), sm = list.filter(function (s) { return s.kind === 'SMIME'; });
+        var app = def.draftMode === 'new' ? '新規発行申請' : '更新発行申請';
+        var what = srv.length && sm.length ? 'サーバ証明書・S/MIME 証明書' : (sm.length ? 'S/MIME 証明書' : 'サーバ証明書');
+        var draftName = (def.draftMode === 'new' ? '新規発行申請' : '更新申請') + '_下書き';
+        function count(l) { var n = { C1: 0, C2: 0, D: 0, B: 0 }; l.forEach(function (s) { n[s.cls]++; }); return n; }
+        var n = count(srv), m = count(sm), L = [];
+        L.push('件名: ' + what + 'の再発行のお願い（' + list.length + ' 件）');
+        L.push('');
+        L.push((admin.name || '利用管理者') + ' 様');
+        L.push('');
+        L.push('［機関名・登録担当者名］です。');
+        L.push((def.title ? '「' + def.title + '」に伴い、' : '') + 'ご担当の' + what + 'の再発行をお願いします。');
+        if (def.revT !== null) L.push('対象の証明書は ' + revLabel(def) + 'に失効される予定です' + (def.revDateOnly ? '（時刻は未定です）。' : '。'));
+        if (def.infoUrl) L.push('詳細: ' + def.infoUrl);
+        L.push('');
+        L.push('■ お願いしたい作業（' + fmt(now, true) + ' 時点）');
+        if (srv.length && sm.length) L.push('  【サーバ証明書】');
+        if (n.C1) L.push('  ・' + n.C1 + ' 件: 新しい鍵ペアで CSR を作成し、同梱の「' + draftName + '」の CSR 欄に記入して返送してください（' + app + 'はこちらで行います）。');
+        if (n.C2) L.push('  ・' + n.C2 + ' 件（ACME）: ACME クライアントで強制更新を実行してください（例: certbot renew --force-renewal）。');
+        if (n.D) L.push('  ・' + n.D + ' 件: 状況の確認が必要です。一覧の「必要な作業・理由」をご覧ください。');
+        if (n.B) L.push('  ・' + n.B + ' 件: 新しい証明書を発行済みです。サーバの証明書が入れ替わっているかを確認してください。');
+        if (srv.length && sm.length) L.push('  【S/MIME 証明書】');
+        if (m.C1) L.push('  ・' + m.C1 + ' 件: 再発行（' + app + '）の手続きを進めます。発行後、利用者が新しい証明書を取得してメールソフトに設定してください。');
+        if (m.D) L.push('  ・' + m.D + ' 件: 状況の確認が必要です。一覧の「必要な作業・理由」をご覧ください。');
+        if (m.B) L.push('  ・' + m.B + ' 件: 新しい証明書を発行済みです。利用者のメールソフトが新しい証明書に切り替わっているかを確認してください。');
+        L.push('');
+        L.push('■ ご注意');
+        // 事案定義の案内があればそれを使い、無ければ一般的な注意を出す（同じ内容を二重に書かない）
+        if (def.guidance.length) def.guidance.forEach(function (g) { L.push('  ・' + g); });
+        else {
+            if (srv.length) L.push('  ・手動（CSR）での' + app + 'では、今お使いの秘密鍵・CSR は使えません。新しい鍵ペアを生成してください。');
+            L.push('  ・古い証明書の失効申請は不要です。新しい証明書への入れ替えが済む前に失効させないでください。');
+        }
+        if (srv.length) L.push('  ・複数のホスト名を含む証明書や、同じ証明書を複数のサーバで使っている場合は、使っているサーバすべてで入れ替えが必要です。');
+        if (sm.length) L.push('  ・【S/MIME】' + NOTE_SMIME_KEY);
+        L.push('');
+        L.push('■ 同梱ファイル');
+        if (srv.length) L.push('  ・対象サーバ一覧.tsv … 対象のサーバと必要な作業（Excel で開けます）');
+        if (sm.length) L.push('  ・対象SMIME証明書一覧.tsv … 対象の S/MIME 証明書と必要な作業（Excel で開けます）');
+        if (n.C1) L.push('  ・' + draftName + '….tsv … ' + app + ' TSV の下書き。7 列目（CSR 欄）だけが空欄です。');
+        if (srv.length) L.push('  ・コマンド例.txt … CSR の作成、ACME の強制更新、入れ替えの確認に使うコマンドの例');
+        L.push('');
+        if (srv.length) {
+            L.push('■ 対象サーバ');
+            srv.forEach(function (s) { L.push('  [' + CLASSES[s.cls].short + '] ' + s.cn + '  （有効期限 ' + fmt(s.naT) + '、シリアル ' + s.serialHex + '）'); });
+            L.push('');
+        }
+        if (sm.length) {
+            L.push('■ 対象 S/MIME 証明書');
+            sm.forEach(function (s) {
+                L.push('  [' + classInfo(s).short + '] ' + (s.userName || s.cn) + (s.names.length ? ' <' + s.names.join(', ') + '>' : '') + '  （有効期限 ' + fmt(s.naT) + '、シリアル ' + s.serialHex + '）');
+            });
+            L.push('');
+        }
+        return L.join('\r\n');
+    }
+    function commandsText(list, def) {
+        list = list.filter(function (s) { return s.kind !== 'SMIME'; });
+        var L = ['コマンド例（環境に合わせて読み替えてください。Windows / IIS などは各製品の手順に従ってください）', ''];
+        var sec = [
+            ['■ 鍵ペアと CSR の作成（手動での再発行）', function (s) { return s.cls === 'C1' ? csrCommand(s, def) : null; }],
+            ['■ ACME クライアントでの強制更新', function (s) { return s.cls === 'C2' ? acmeCommands(s, def) : null; }],
+            ['■ サーバで稼働中の証明書の確認（表示されるシリアル番号・フィンガープリントを照合）', function (s) {
+                var want = s.successor && s.cls === 'B' ? '\n# 入替後に表示されるはずの値: serial=' + s.successor.serialHex + (s.successor.fp256 ? ' / SHA-256 ' + colons(s.successor.fp256) : '') : '';
+                return '# ' + s.cn + want + '\n' + checkCommand(s);
+            }]
+        ];
+        sec.forEach(function (x) {
+            var items = list.map(x[1]).filter(Boolean);
+            if (!items.length) return;
+            L.push(x[0]); L.push('');
+            if (x[0].indexOf('ACME') >= 0) { L.push(NOTE_ACME); if (!def || def.requireNewKey) L.push(NOTE_ACME_KEY); L.push(''); }
+            items.forEach(function (t) { L.push(t.replace(/\n/g, '\r\n')); L.push(''); });
+        });
+        return L.join('\r\n');
+    }
+    function safeName(s) { return (s || '未設定').replace(/[\\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 80); }
+
+    // servers: 対象（サーバ・S/MIME 混在可。分類 A は除外される）。戻り値: { files: [{name, data}], lost: 変換できなかった文字数 }
+    function buildPack(servers, rawDef, now) {
+        var def = normalizeDef(rawDef), files = [], lost = 0, mode = def.draftMode;
+        var app = mode === 'new' ? '新規発行申請' : '更新発行申請';
+        servers = servers.filter(function (s) { return s.cls !== 'A'; });
+        var byAdmin = {}, order = [];
+        servers.forEach(function (s) {
+            var k = s.adminMail || '';
+            if (!byAdmin[k]) { byAdmin[k] = { mail: k, name: s.adminName, dept: s.adminDept, list: [] }; order.push(k); }
+            byAdmin[k].list.push(s);
+        });
+        function part(list, smime) { return list.filter(function (s) { return (s.kind === 'SMIME') === smime; }); }
+        // 一覧・下書き・コマンド例を dir に出力する（種別ごとに、該当があるものだけ）
+        function emit(dir, list) {
+            var srv = part(list, false), sm = part(list, true);
+            if (srv.length) {
+                files.push({ name: dir + '対象サーバ一覧.tsv', data: utf8(listTsv(srv, mode)) });
+                var d = draftFiles(srv, dir, mode); lost += d.lost; files = files.concat(d.files);
+                files.push({ name: dir + 'コマンド例.txt', data: utf8('\uFEFF' + commandsText(srv, def)) });
+            }
+            if (sm.length) files.push({ name: dir + '対象SMIME証明書一覧.tsv', data: utf8(listTsv(sm, mode)) });
+        }
+        var nSrv = part(servers, false).length, nSm = part(servers, true).length;
+        var readme = ['作業依頼パック（' + fmt(now, true) + ' 作成）', '',
+            '対象: サーバ ' + nSrv + ' 件 / S/MIME ' + nSm + ' 件 / 利用管理者 ' + order.length + ' 名', '',
+            '■ 進め方',
+            '  1. 「全体/対象サーバ一覧.tsv」「全体/対象SMIME証明書一覧.tsv」で、対象と必要な作業を確認します。',
+            '  2. 「利用管理者別」の各フォルダを、それぞれの利用管理者に送ります（依頼文.txt は送付メールのひな形です。',
+            '     ［機関名・登録担当者名］を書き換えてください）。',
+            '  3. 利用管理者から CSR を記入した申請 TSV が返ってきたら、支援システムにアップロードします。',
+            '  4. 作業が進んだら TSV をダウンロードし直してツールに読み込み、残りを確認します。', '',
+            '■ フォルダの中身',
+            '全体/            登録担当者用。全対象の一覧、' + app + ' TSV の下書き（サーバ証明書。99 件ごとに分割）、コマンド例。',
+            '利用管理者別/    利用管理者ごとのフォルダ。依頼文のひな形、担当分の一覧・下書き・コマンド例。', '',
+            '・' + app + ' TSV の下書きは、支援システムの' + app + 'と同じ 13 列（Shift_JIS、ヘッダなし）です。',
+            '  CSR 欄（7 列目）が空欄のため、このままではアップロードできません。新しい鍵ペアで作成した CSR を記入してください。',
+            '  「全体」と「利用管理者別」には同じ内容が入っています。どちらか一方を使ってください。',
+            '・S/MIME 証明書については、一覧と依頼文のみを出力しています（申請 TSV の下書き・コマンド例はありません）。',
+            '  ' + NOTE_SMIME_KEY,
+            '・旧証明書の失効申請は不要です。',
+            '・このパックには利用管理者・利用者の氏名・メールアドレスが含まれます。取扱いに注意してください。', ''].join('\r\n');
+        files.push({ name: 'はじめにお読みください.txt', data: utf8('\uFEFF' + readme) });
+        emit('全体/', servers);
+        order.forEach(function (k) {
+            var a = byAdmin[k], dir = '利用管理者別/' + safeName(k) + '/';
+            files.push({ name: dir + '依頼文.txt', data: utf8('\uFEFF' + requestText(a, a.list, def, now)) });
+            emit(dir, a.list);
+        });
+        return { files: files, lost: lost, admins: order.length, servers: servers.length };
+    }
+
+    // ---- 進捗スナップショット -------------------------------------------
+    function makeSnapshot(result) {
+        var classes = {};
+        result.servers.forEach(function (s) { classes[s.key || s.dn] = s.cls; });
+        return { kind: 'reissue-plan-snapshot', version: 1, savedAt: result.summary.now, counts: result.summary.counts, classes: classes };
+    }
+    // 各サーバに prev（前回の分類。前回なかったものは 'NEW'）を付け、変化の集計を返す。
+    function applySnapshot(result, snap) {
+        var d = { savedAt: snap.savedAt, done: 0, changed: 0, added: 0, gone: 0, regress: 0 }, seen = {};
+        result.servers.forEach(function (s) {
+            var k = s.key || s.dn, p = snap.classes[k];
+            seen[k] = 1;
+            s.prev = p || 'NEW';
+            if (!p) { if (s.cls !== 'A') d.added++; return; }
+            if (p === s.cls) return;
+            d.changed++;
+            if (s.cls === 'B' && p !== 'A') d.done++;
+            if (p === 'B' && s.cls !== 'A') d.regress++;
+        });
+        Object.keys(snap.classes).forEach(function (dn) { if (!seen[dn] && snap.classes[dn] !== 'A') d.gone++; });
+        return d;
+    }
+
+    return {
+        revLabel: revLabel, CLASSES: CLASSES, SMIME_CLASSES: SMIME_CLASSES, KINDS: KINDS, KEY_ISSUE: KEY_ISSUE, classInfo: classInfo,
+        FLAGS: FLAGS, SUCC: SUCC, ROUTES: ROUTES, workOf: workOf, certInfo: certInfo, readClientRow: readClientRow, readAllRow: readAllRow, dedupe: dedupe, judgeCert: judgeCert,
+        affectedDetail: affectedDetail, SMIME_PROFILES: SMIME_PROFILES, DEFAULT_EC_CURVE: DEFAULT_EC_CURVE,
+        sha256Hex: sha256Hex, pemSha256: pemSha256, colons: colons, sjisEncode: sjisEncode, crc32: crc32, zip: zip,
+        listTsv: listTsv, splitDraft: splitDraft, draftRow: draftRow, subjOf: subjOf, csrCommand: csrCommand,
+        checkCommand: checkCommand, acmeCommands: acmeCommands, commandsOf: commandsOf, buildPack: buildPack,
+        makeSnapshot: makeSnapshot, applySnapshot: applySnapshot,
+        parseTime: parseTime, fmtSec: fmtSec, fmtUTC: fmtUTC, toT: toT, fmt: fmt, decToHex: decToHex, hexToDec: hexToDec, normDec: normDec,
+        pemNotBefore: pemNotBefore, detect: detect, readServerRow: readServerRow, readAcmeRow: readAcmeRow,
+        buildAcmeIndex: buildAcmeIndex, normalizeDef: normalizeDef, affectedOf: affectedOf, classify: classify,
+        cnOf: cnOf, namesOf: namesOf
+    };
+})();
+</script>
+
+<!-- 同梱する対象条件（事案定義）。null の場合は画面入力または JSON の読込で設定する。 -->
+<script id="bundled-def" type="application/json">
+{
+  "title": "シリアル番号の生成に起因する証明書の失効",
+  "affected": {
+    "issuedFrom": null,
+    "issuedBefore": "2026-11-05T10:57:00Z",
+    "smimeIssuedBefore": "2026-11-05T13:00:00Z",
+    "issuers": {
+      "tls": [
+        "NII Open Domain CA - G7 RSA",
+        "NII Open Domain CA - G7 ECC",
+        "NII Open Domain CA - G8 RSA",
+        "NII Open Domain CA - G8 ECC"
+      ],
+      "smime": [
+        "SECOM Passport for PublicID SMIME RSA CA 2023",
+        "SECOM Passport for PublicID SMIME RSA CA 2024"
+      ],
+      "other": [
+        "JPRS Organization Validation Authority - G4",
+        "JPRS Domain Validation Authority - G4",
+        "JPRS OV RSA CA 2024 G1",
+        "JPRS OV ECC CA 2024 G1",
+        "JPRS DV RSA CA 2024 G1",
+        "JPRS DV ECC CA 2024 G1",
+        "SECOM Passport for Web SR 3.0 CA",
+        "SECOM Passport for Web OV RSA CA 2024",
+        "SECOM Passport for Web OV ECC CA 2024"
+      ]
+    },
+    "profileIds": null,
+    "smimeProfileIds": null,
+    "serials": null
+  },
+  "ariStartedAt": null,
+  "revocationAt": "2026-12-19",
+  "requireNewKey": true,
+  "draftMode": "renew",
+  "ecdsaCurve": "secp384r1",
+  "infoUrl": "https://certs.nii.ac.jp/news/20261212",
+  "guidance": [
+    "日程の確定を待たずに、すぐに再発行と入れ替えを始めてください。",
+    "再発行には新しい鍵ペアが必要です。今お使いの秘密鍵・CSR は使えません。",
+    "ACME をお使いの場合は、ACME クライアントで強制更新を実行してください（例: certbot renew --force-renewal）。秘密鍵を使い回す設定になっていないかも確認してください。",
+    "ARI に対応した ACME クライアント（certbot 4.1.0 以降など）は自動で更新される場合がありますが、確実に失効前に更新するため、強制更新を実行してください。",
+    "古い証明書の失効申請は不要です。サーバ証明書・S/MIME 証明書とも、認証局が一括で失効させます。",
+    "再発行した証明書（基準日時以降に発行されたもの）は、今回の失効の対象になりません。",
+    "今回の失効は秘密鍵の漏えいによるものではありません。証明書のシリアル番号の生成方法に問題があったためです。"
+  ],
+  "updatedAt": "2026-12-12"
+}
+</script>
+
+<!-- Web Worker 本体（上のコアと連結して Blob から起動する） -->
+<script id="worker-src" type="text/plain">
+var state = { server: null, client: null, all: null, acme: null };
+
+async function readLines(file, onHeader, onRow, onProgress) {
+    var reader = file.stream().getReader(), dec = null, buf = '', first = true, n = 0;
+    function feed(text, last) {
+        buf += text;
+        var start = 0, i;
+        while ((i = buf.indexOf('\n', start)) >= 0 || (last && start < buf.length)) {
+            if (i < 0) i = buf.length;
+            var line = buf.slice(start, i);
+            start = i + 1;
+            if (line.charCodeAt(line.length - 1) === 13) line = line.slice(0, -1);
+            if (first) { first = false; if (onHeader(line.replace(/^\uFEFF/, '').split('\t')) === false) return false; continue; }
+            if (line === '') continue;
+            onRow(line.split('\t'));
+            if (++n % 20000 === 0) onProgress(n);
+        }
+        buf = buf.slice(start);
+        return true;
+    }
+    for (;;) {
+        var r = await reader.read();
+        if (r.done) break;
+        if (!dec) {
+            var v = r.value, enc = 'shift_jis';
+            if (v.length >= 3 && v[0] === 0xEF && v[1] === 0xBB && v[2] === 0xBF) enc = 'utf-8';
+            else {
+                try {
+                    var head = v.subarray(0, Math.max(0, Math.min(v.length, 8192) - 4));
+                    var s = new TextDecoder('utf-8', { fatal: true }).decode(head);
+                    if (/[^\x00-\x7f]/.test(s)) enc = 'utf-8';
+                } catch (e) { /* Shift_JIS */ }
+            }
+            dec = new TextDecoder(enc);
+        }
+        if (feed(dec.decode(r.value, { stream: true }), false) === false) { reader.cancel(); return n; }
+    }
+    if (dec) feed(dec.decode(), true);
+    return n;
+}
+
+async function loadFile(file, now) {
+    var info = null, kept = [], stats = { rows: 0, kept: 0, pending: 0, revoked: 0, unissued: 0, error: 0, nonserver: 0, nonsmime: 0, server: 0, smime: 0 };
+    await readLines(file, function (headers) {
+        info = UPKICore.detect(headers);
+        return info.type === 'SERVER' || info.type === 'CLIENT' || info.type === 'ALL' || info.type === 'ACME';
+    }, function (cols) {
+        stats.rows++;
+        if (info.type !== 'ACME') {
+            var r = info.type === 'SERVER' ? UPKICore.readServerRow(cols, info.map, now)
+                  : info.type === 'CLIENT' ? UPKICore.readClientRow(cols, info.map, now) : UPKICore.readAllRow(cols, info.map, now);
+            if (r.rec) {
+                kept.push(r.rec);
+                if (r.revoked) stats.revoked++;
+                else { if (r.pending) stats.pending++; else stats.kept++; stats[r.rec.kind === 'SMIME' ? 'smime' : 'server']++; }
+            }
+            else if (stats[r.skip] !== undefined) stats[r.skip]++;
+        } else {
+            var a = UPKICore.readAcmeRow(cols, info.map);
+            if (a) { kept.push(a); stats.kept++; }
+        }
+    }, function (n) {
+        postMessage({ type: 'progress', name: file.name, rows: n });
+    });
+    if (!info) info = { type: 'UNKNOWN', warnings: ['空のファイルです。'] };
+    var warnings = info.warnings.slice();
+    if (info.type === 'SERVER') {
+        if (stats.nonserver && !stats.kept && !stats.pending) warnings.push('サーバ証明書のレコードがありません。クライアント証明書・S/MIME 証明書は「クライアント証明書」の一括ダウンロード TSV を読み込んでください。');
+        state.server = kept;
+    } else if (info.type === 'CLIENT') {
+        if (!stats.kept && !stats.pending) warnings.push('S/MIME 証明書のレコードがありません（S/MIME ではないクライアント証明書は対象外です）。');
+        state.client = kept;
+    } else if (info.type === 'ALL') {
+        // 列構成から種別を決められないファイル（全証明書、または dNSName 見出しのクライアント証明書）。複数あってもすべて使う
+        state.all = state.all || {};
+        state.all[file.name] = kept;
+    } else if (info.type === 'ACME') {
+        state.acme = kept;
+    }
+    postMessage({ type: 'file', name: file.name, kind: info.type, stats: stats, warnings: warnings });
+}
+
+onmessage = async function (e) {
+    var m = e.data;
+    try {
+        if (m.type === 'load') {
+            for (var i = 0; i < m.files.length; i++) await loadFile(m.files[i], m.now);
+            postMessage({ type: 'loaded' });
+        } else if (m.type === 'classify') {
+            if (!state.server && !state.client && !state.all) { postMessage({ type: 'result', result: null }); return; }
+            var all = [];
+            Object.keys(state.all || {}).forEach(function (k) { all = all.concat(state.all[k]); });
+            var certs = UPKICore.dedupe(all.concat(state.server || [], state.client || []));
+            var def = UPKICore.normalizeDef(m.def);
+            if (!def.ready) { postMessage({ type: 'result', result: null }); return; }
+            postMessage({ type: 'result', result: UPKICore.classify({ certs: certs, acme: state.acme, def: def, now: m.now }), defWarnings: def.warnings });
+        }
+    } catch (err) {
+        postMessage({ type: 'error', message: String(err && err.message || err) });
+    }
+};
+</script>
+
+<script>
+(function () {
+    'use strict';
+    var Core = UPKICore;
+    var $ = function (id) { return document.getElementById(id); };
+    var STORE_DEF = 'reissue-plan.def', STORE_THEME = 'reissue-plan.theme';
+
+    var CLASSES = Core.CLASSES, FLAGS = Core.FLAGS, SUCC = Core.SUCC, ROUTES = Core.ROUTES;
+    var AFF = { yes: '対象', no: '対象外', amb: '判定不能' };
+    var TABS = ['TARGET', 'C1', 'C2', 'D', 'B', 'A', 'ALL'];
+
+    var worker = null, result = null, files = {}, notices = [], snapshot = null, snapDiff = null;
+    var view = { kind: 'SERVER', tab: 'TARGET', query: '', page: 0, pageSize: 100, sort: null, desc: false, open: {}, changedOnly: false };
+    var filtered = [];
+    var NEED_DEF = '対象条件（基準日時）を設定して「適用」を押すと分類されます。';
+
+    function esc(s) {
+        return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+    function store(key, val) { try { if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, val); } catch (e) { /* 保存できなくても動作する */ } }
+    function load(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+    function num(n) { return Number(n).toLocaleString('ja-JP'); }
+
+    // ---- テーマ ---------------------------------------------------------
+    function setTheme(t) {
+        document.documentElement.dataset.theme = t;
+        $('theme-btn').textContent = t === 'dark' ? 'ライトモード' : 'ダークモード';
+        store(STORE_THEME, t);
+    }
+    $('theme-btn').addEventListener('click', function () { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); });
+    setTheme(load(STORE_THEME) === 'dark' ? 'dark' : 'light');
+
+    // ---- 対象条件 -------------------------------------------------------
+    var rawDef = null;   // JSON 形式の事案定義（保存・Worker 送信用）
+    var overridden = false;
+    var fromStorage = false;   // 前回この端末に保存した条件を復元して使っているか（同梱の条件が無い場合）
+    function toLocalInput(v) { var t = Core.toT(v); return t === null ? '' : Core.fmtSec(t).replace(' ', 'T'); }
+    function showDef() {
+        var d = rawDef || {}, a = d.affected || {};
+        $('def-before').value = toLocalInput(a.issuedBefore);
+        $('def-smime').value = toLocalInput(a.smimeIssuedBefore);
+        var nd = Core.normalizeDef(rawDef), cond = [];
+        if (nd.beforeT !== null) cond.push('サーバ（TLS）: notBefore &lt; <strong>' + esc(Core.fmtUTC(nd.beforeT)) + '</strong>');
+        if (nd.smimeBeforeT !== null) cond.push('S/MIME: notBefore &lt; <strong>' + esc(Core.fmtUTC(nd.smimeBeforeT)) + '</strong>');
+        if (nd.tlsIssuers) cond.push('発行 CA（TLS）: ' + esc(Object.keys(nd.tlsIssuers).join('、')));
+        if (nd.smimeIssuers) cond.push('発行 CA（S/MIME）: ' + esc(Object.keys(nd.smimeIssuers).join('、')));
+        if (!nd.tlsIssuers && !nd.smimeIssuers && nd.ready) cond.push('<span class="warn-line">発行 CA の条件がありません（発行 CA では絞り込みません）</span>');
+        $('def-cond').innerHTML = cond.join('<br>');
+        $('guidance').innerHTML = (nd.revT !== null ? '<li><strong>失効予定: ' + esc(Core.revLabel(nd)) + (nd.revDateOnly ? '（時刻は未定）' : '') + '</strong></li>' : '') + nd.guidance.map(function (g) { return '<li>' + esc(g) + '</li>'; }).join('') +
+            (/^https:\/\/[^\s"'<>]+$/.test(nd.infoUrl) ? '<li><a href="' + esc(nd.infoUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(nd.infoUrl) + '</a></li>' : '');
+        $('guidance-card').classList.toggle('hidden', !nd.guidance.length);
+        $('def-ari').value = toLocalInput(d.ariStartedAt);
+        $('def-rev').value = toLocalInput(d.revocationAt);
+        $('def-title').textContent = d.title ? '— ' + d.title : '';
+        $('app-title').textContent = 'UPKI 証明書 再発行対象チェッカー';
+        var extra = [];
+        var sv = a.serials, nSerial = Array.isArray(sv) ? sv.length : (sv && sv.values ? sv.values.length : 0);
+        if (nSerial) extra.push('対象シリアル一覧 ' + num(nSerial) + ' 件を使用中（日時による判定より優先されます）。');
+        if (a.issuedFrom) extra.push('対象期間の開始: ' + Core.fmt(Core.toT(a.issuedFrom), true) + '。');
+        if (d.draftMode === 'new') extra.push('申請 TSV の下書きは新規発行申請の形式で出力します。');
+        if (d.updatedAt) extra.push('条件の更新日: ' + String(d.updatedAt) + '。');
+        if (overridden) extra.push('この端末で変更した条件を使用中です（「既定に戻す」で配布時の条件に戻ります）。');
+        if (fromStorage) extra.push('前回この端末で設定した条件を使用中です。最新の条件の JSON を読み込むか、内容を確認してください。');
+        var html = esc(extra.join(' '));
+        if (/^https:\/\/[^\s"'<>]+$/.test(d.infoUrl || '')) html += ' <a href="' + esc(d.infoUrl) + '" target="_blank" rel="noopener noreferrer">お知らせ・手順はこちら</a>';
+        $('def-extra').innerHTML = html;
+        $('def-extra').className = fromStorage ? 'warn-line' : '';
+        $('def-clear').textContent = bundled ? '既定に戻す' : 'クリア';
+    }
+    // 同梱の定義がある場合はそれが既定。画面や JSON で変更した条件は、同梱定義の更新日が同じ間だけ引き継ぐ
+    // （同梱の定義が更新されたら、端末に残った古い変更より新しい同梱定義を優先する）。
+    var bundled = null;
+    try { bundled = JSON.parse($('bundled-def').textContent); } catch (e) { bundled = null; }
+    var bundledBase = bundled ? String(bundled.updatedAt || '') : '';
+    function setDef(d, persist) {
+        rawDef = d || (bundled ? JSON.parse(JSON.stringify(bundled)) : null);
+        overridden = !!d && !!bundled;
+        fromStorage = false;
+        if (persist) store(STORE_DEF, d ? JSON.stringify({ base: bundledBase, def: d }) : null);
+        showDef();
+        classify();
+    }
+    $('def-apply').addEventListener('click', function () {
+        var d = rawDef ? JSON.parse(JSON.stringify(rawDef)) : {};
+        d.affected = d.affected || {};
+        // 入力欄を変えていなければ元の値（UTC 表記など）をそのまま残す
+        if ($('def-before').value !== toLocalInput(d.affected.issuedBefore)) d.affected.issuedBefore = $('def-before').value || null;
+        if ($('def-smime').value !== toLocalInput(d.affected.smimeIssuedBefore)) d.affected.smimeIssuedBefore = $('def-smime').value || null;
+        d.ariStartedAt = $('def-ari').value || null;
+        if ($('def-rev').value !== toLocalInput(d.revocationAt)) d.revocationAt = $('def-rev').value || null;
+        setDef(d, true);
+    });
+    $('def-clear').addEventListener('click', function () { setDef(null, true); });
+
+    // ---- ファイル読込 ---------------------------------------------------
+    function startWorker() {
+        var src = $('core').textContent + '\n' + $('worker-src').textContent;
+        worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+        worker.onmessage = onWorker;
+        worker.onerror = function (e) { hideLoading(); addNotice('処理中にエラーが発生しました: ' + e.message); renderFiles(); };
+    }
+    function showLoading(t) { $('loading-text').textContent = t; $('loading').classList.add('show'); }
+    function hideLoading() { $('loading').classList.remove('show'); }
+    function addNotice(t) { if (notices.indexOf(t) < 0) notices.push(t); }
+
+    function handleFiles(list) {
+        var tsv = [], pendingJson = 0;
+        notices = [];
+        Array.prototype.forEach.call(list, function (f) {
+            if (/\.json$/i.test(f.name)) {
+                pendingJson++;
+                var fr = new FileReader();
+                fr.onload = function () {
+                    var obj;
+                    try { obj = JSON.parse(String(fr.result).replace(/^\uFEFF/, '')); }
+                    catch (e) { addNotice(f.name + ': JSON を読み取れませんでした。'); renderFiles(); return; }
+                    if (obj && obj.kind === 'reissue-plan-snapshot' && obj.classes) { snapshot = obj; applySnap(); render(); }
+                    else if (obj && (obj.affected || 'ariStartedAt' in obj || 'revocationAt' in obj)) setDef(obj, true);
+                    else { addNotice(f.name + ': 対象条件でも進捗でもない JSON です。'); renderFiles(); }
+                };
+                fr.readAsText(f);
+            } else tsv.push(f);
+        });
+        if (tsv.length) {
+            if (!worker) startWorker();
+            showLoading('読み込み中...');
+            worker.postMessage({ type: 'load', files: tsv, now: Date.now() });
+        } else if (!pendingJson) {
+            addNotice('読み込めるファイルがありません。'); renderFiles();
+        }
+    }
+    function classify() {
+        if (!worker || !hasCerts()) { render(); return; }
+        showLoading('分類中...');
+        worker.postMessage({ type: 'classify', def: rawDef, now: Date.now() });
+    }
+    function onWorker(e) {
+        var m = e.data;
+        if (m.type === 'progress') { $('loading-text').textContent = m.name + ': ' + num(m.rows) + ' 行'; }
+        else if (m.type === 'file') {
+            if (m.kind === 'ALL') files['ALL:' + m.name] = m;
+            else if (m.kind === 'SERVER' || m.kind === 'CLIENT' || m.kind === 'ACME') files[m.kind] = m;
+            m.warnings.forEach(function (w) { addNotice(m.name + ': ' + w); });
+        }
+        else if (m.type === 'loaded') { renderFiles(); classify(); }
+        else if (m.type === 'result') {
+            result = m.result;
+            applySnap();
+            (m.defWarnings || []).forEach(addNotice);
+            view.page = 0; view.open = {};
+            hideLoading(); renderFiles(); render();
+        }
+        else if (m.type === 'error') { hideLoading(); addNotice('処理中にエラーが発生しました: ' + m.message); renderFiles(); }
+    }
+    function applySnap() {
+        snapDiff = result && snapshot ? Core.applySnapshot(result, snapshot) : null;
+        if (!snapshot) view.changedOnly = false;
+    }
+    function hasAll() { return Object.keys(files).some(function (k) { return k.indexOf('ALL:') === 0; }); }
+    function hasCerts() { return !!(files.SERVER || files.CLIENT || hasAll()); }
+    function renderFiles() {
+        var html = '';
+        var FILE_LABEL = { SERVER: 'サーバ証明書', CLIENT: 'クライアント証明書（S/MIME）', ACME: 'ACME 情報' };
+        // 種別が列構成から決まらないファイルは、読み取った中身で呼び分ける
+        function allLabel(s) {
+            if (s.server && (s.smime || s.nonsmime)) return '全証明書（サーバ・S/MIME）';
+            return s.server ? 'サーバ証明書' : 'クライアント証明書（S/MIME）';
+        }
+        var keys = Object.keys(files).filter(function (k) { return k.indexOf('ALL:') === 0; }).concat(['SERVER', 'CLIENT', 'ACME']);
+        keys.forEach(function (key) {
+            var f = files[key];
+            if (!f) return;
+            var s = f.stats, k = key.indexOf('ALL:') === 0 ? 'ALL' : key;
+            html += '<span class="chip">' + (k === 'ALL' ? allLabel(s) : FILE_LABEL[k]) + ': ' + esc(f.name) + '（' + num(s.rows) + ' 行' +
+                (k !== 'ACME' ? '、失効済み ' + num(s.revoked) + '、未発行・エラー ' + num(s.unissued + s.error) : '') +
+                (s.nonserver ? '、サーバ証明書以外 ' + num(s.nonserver) : '') +
+                (k === 'CLIENT' || (k === 'ALL' && s.nonsmime) ? '、S/MIME 以外のクライアント証明書 ' + num(s.nonsmime) + '（対象外）' : '') + '）</span>';
+        });
+        $('files').innerHTML = html;
+        if ((files.SERVER || hasAll()) && !files.ACME) addNotice('ACME 情報 TSV が読み込まれていません。ACME アカウントの状態を確認するには、あわせて読み込んでください。');
+        $('file-notices').innerHTML = notices.length ? '<div class="notice"><ul>' + notices.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul></div>' : '';
+        $('drop').classList.toggle('compact', hasCerts());
+    }
+    var drop = $('drop'), input = $('file-input');
+    drop.addEventListener('click', function () { input.click(); });
+    drop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+    input.addEventListener('change', function () { handleFiles(input.files); input.value = ''; });
+    ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+    ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+    drop.addEventListener('drop', function (e) { handleFiles(e.dataTransfer.files); });
+    window.addEventListener('dragover', function (e) { e.preventDefault(); });
+    window.addEventListener('drop', function (e) { e.preventDefault(); });
+
+    // ---- 表示 -----------------------------------------------------------
+    // 現在選択中の種別（サーバ / S/MIME）のデータ
+    function cur() { return result.servers.filter(function (s) { return s.kind === view.kind; }); }
+    function curSummary() { return result.summary.byKind[view.kind]; }
+    function mode() { return Core.normalizeDef(rawDef).draftMode; }
+    function unit() { return view.kind === 'SMIME' ? 'S/MIME 証明書' : 'サーバ'; }
+    function inTab(s, tab) {
+        if (s.kind !== view.kind) return false;
+        if (tab === 'ALL') return true;
+        if (tab === 'TARGET') return s.cls !== 'A';
+        return s.cls === tab;
+    }
+    function haystack(s) {
+        if (!s._h) {
+            s._h = [s.cn, s.dn, s.names.join(' '), s.adminName, s.adminDept, s.adminMail, s.domainId, s.software, s.userName, s.userMail,
+                    s.certs.map(function (c) { return c.serial + ' ' + c.serialHex; }).join(' ')].join('\n').toLowerCase();
+        }
+        return s._h;
+    }
+    var SORTS = {
+        cls: null,
+        cn: function (s) { return s.cn; },
+        admin: function (s) { return s.adminMail + s.adminName; },
+        issued: function (s) { return s.issuedT || 0; },
+        expiry: function (s) { return s.naT || 0; }
+    };
+    function applyFilter() {
+        var q = view.query.trim().toLowerCase();
+        filtered = result.servers.filter(function (s) {
+            return inTab(s, view.tab) && (!q || haystack(s).indexOf(q) >= 0) && (!view.changedOnly || (s.prev && s.prev !== s.cls));
+        });
+        if (view.sort && SORTS[view.sort]) {
+            var key = SORTS[view.sort], sign = view.desc ? -1 : 1;
+            filtered.sort(function (x, y) { var a = key(x), b = key(y); return a < b ? -sign : a > b ? sign : 0; });
+        } else if (view.desc) filtered.reverse();
+    }
+
+    function render() {
+        var ready = !!(result && hasCerts());
+        $('summary').classList.toggle('hidden', !ready);
+        $('list').classList.toggle('hidden', !ready);
+        if (!ready) {
+            if (hasCerts() && !result) { addNotice(NEED_DEF); renderFiles(); }
+            return;
+        }
+        if (notices.indexOf(NEED_DEF) >= 0) { notices.splice(notices.indexOf(NEED_DEF), 1); renderFiles(); }
+        // データがある種別だけを切替に出す。選択中の種別にデータが無ければ、ある方に切り替える
+        var bk = result.summary.byKind, kinds = ['SERVER', 'SMIME'].filter(function (k) { return bk[k].servers > 0; });
+        if (kinds.length && kinds.indexOf(view.kind) < 0) { view.kind = kinds[0]; view.tab = 'TARGET'; }
+        $('kinds').classList.toggle('hidden', kinds.length < 2);
+        $('kinds').innerHTML = kinds.map(function (k) {
+            return '<button type="button" class="tab' + (view.kind === k ? ' active' : '') + '" data-kind="' + k + '">' + (k === 'SMIME' ? 'S/MIME 証明書' : 'サーバ証明書') +
+                ' <strong>' + num(bk[k].target) + '</strong></button>';
+        }).join('');
+        if (view.kind === 'SMIME' && view.tab === 'C2') view.tab = 'TARGET';
+        renderSummary(); renderTabs(); renderTable();
+    }
+
+    function renderSummary() {
+        var s = result.summary, ks = curSummary(), c = ks.counts, smime = view.kind === 'SMIME';
+        var CL = smime ? Core.SMIME_CLASSES : CLASSES;
+        var tiles = [
+            ['t-plain', num(ks.servers), smime ? '有効な S/MIME 証明書を持つ利用者（主体者DN）' : '有効な証明書を持つサーバ（主体者DN）', ''],
+            ['t-C1', num(c.C1), CL.C1.label, 'C1'],
+            ['t-C2', num(c.C2), CLASSES.C2.label, 'C2'],
+            ['t-D', num(c.D), CL.D.label, 'D'],
+            ['t-B', num(c.B), CL.B.label, 'B'],
+            ['', num(c.A), CL.A.label, 'A']
+        ];
+        if (smime) tiles.splice(2, 1);   // S/MIME に ACME は無い
+        $('tiles').innerHTML = tiles.map(function (t) {
+            return '<button type="button" class="tile ' + t[0] + '" data-tab="' + t[3] + '"><div class="n">' + t[1] + '</div><div class="l">' + esc(t[2]) + '</div></button>';
+        }).join('');
+        var pct = ks.target ? Math.round(c.B * 1000 / ks.target) / 10 : 100;
+        $('progress-text').innerHTML = '対象の' + unit() + ' <strong>' + num(ks.target) + '</strong> 件のうち、更新発行済み <strong>' + num(c.B) + '</strong> 件（' + pct + '%）。残り <strong>' + num(c.C1 + c.C2 + c.D) + '</strong> 件。';
+        $('progress-bar').style.width = pct + '%';
+        var d = Core.normalizeDef(rawDef), note = ['基準日時: ' + Core.fmt(s.now, true), '読み込んだ有効な証明書 ' + num(s.validCerts) + ' 枚（うち対象 ' + num(s.validAffectedCerts) + ' 枚）'];
+        var cutoff = smime ? d.smimeBeforeT : d.beforeT;
+        if (cutoff !== null) note.push('対象: notBefore < ' + Core.fmtUTC(cutoff));
+        if (d.revT !== null) {
+            var days = Math.ceil((d.revT - s.now) / 86400000);
+            note.push('失効予定: ' + Core.revLabel(d) + (d.revDateOnly ? '・時刻未定' : '') + (days >= 0 ? '（あと ' + days + ' 日）' : '（経過）'));
+        }
+        if (d.ariT !== null) note.push('ARI 開始: ' + Core.fmt(d.ariT, true));
+        $('summary-note').textContent = note.join(' ／ ');
+        // 対象条件のプロファイルに無いため対象外とした証明書（発行日時だけなら対象になるもの）
+        var ex = s.profileExcluded[view.kind] || {}, exKeys = Object.keys(ex).sort(function (a, b) { return a - b; });
+        var exTotal = exKeys.reduce(function (a, k) { return a + ex[k]; }, 0);
+        $('excl-note').className = exTotal ? 'small warn-line' : 'small muted';
+        $('excl-note').textContent = 'プロファイルが対象条件に無いため対象外とした有効な証明書: ' + num(exTotal) + ' 件' +
+            (exTotal ? '（' + exKeys.map(function (k) { return 'プロファイル ' + k + ': ' + num(ex[k]) + ' 件'; }).join('、') + '）。対象に含める場合は、対象条件のプロファイルを見直してください。' : '');
+        // 発行 CA が対象条件に無いため対象外とした証明書（notBefore だけなら対象になるもの）
+        var ie = s.issuerExcluded[view.kind] || {}, ieKeys = Object.keys(ie).sort(function (a, b) { return ie[b] - ie[a]; });
+        var ieTotal = ieKeys.reduce(function (a, k) { return a + ie[k]; }, 0), other = d.otherIssuers || {};
+        $('issuer-note').className = ieTotal ? 'small warn-line' : 'small muted';
+        $('issuer-note').textContent = '発行 CA が対象条件に無いため対象外とした有効な証明書: ' + num(ieTotal) + ' 件' +
+            (ieTotal ? '（' + ieKeys.map(function (k) { return k + (other[k] ? '［UPKI の証明書ではありません］' : '') + ': ' + num(ie[k]) + ' 件'; }).join('、') + '）' : '');
+        var na = s.noAction[view.kind];
+        $('noaction-note').className = 'small muted';
+        $('noaction-note').textContent = '対象だが対応不要の証明書: 失効済み ' + num(na.revoked) + ' 枚・満了済み ' + num(na.expired) + ' 枚（一覧には出しません）';
+        $('changed-wrap').classList.toggle('hidden', !snapDiff);
+        $('changed-only').checked = view.changedOnly;
+        if (snapDiff) {
+            var sd = snapDiff, parts = ['更新発行済みになった <strong>' + num(sd.done) + '</strong> 件'];
+            if (sd.added) parts.push('新たに対象となった ' + num(sd.added) + ' 件');
+            if (sd.gone) parts.push('一覧から消えた ' + num(sd.gone) + ' 件（失効・期限切れなど）');
+            if (sd.regress) parts.push('<strong>更新発行済みから戻った ' + num(sd.regress) + ' 件</strong>');
+            $('snap-note').innerHTML = '前回（' + esc(Core.fmt(sd.savedAt, true)) + '）から: ' + parts.join('、') + '。分類が変わったものは ' + num(sd.changed) + ' 件。';
+        } else $('snap-note').textContent = '';
+        renderBreakdown('by-admin', function (x) { return x.adminMail || '（未設定）'; }, function (x) { return [x.adminName, x.adminDept].filter(Boolean).join(' / '); }, '利用管理者');
+        renderBreakdown('by-domain', function (x) { return x.domainId || '（未設定）'; }, function (x) { return x.org; }, 'ドメインID');
+    }
+    function renderBreakdown(id, keyOf, subOf, label) {
+        var map = {}, list = [];
+        var smime = view.kind === 'SMIME';
+        cur().forEach(function (s) {
+            if (s.cls === 'A') return;
+            var k = keyOf(s);
+            if (!map[k]) { map[k] = { key: k, sub: subOf(s), C1: 0, C2: 0, D: 0, B: 0 }; list.push(map[k]); }
+            map[k][s.cls]++;
+        });
+        list.sort(function (a, b) { return (b.C1 + b.C2 + b.D) - (a.C1 + a.C2 + a.D) || (a.key < b.key ? -1 : 1); });
+        var html = '<thead><tr><th>' + label + '</th><th class="num">' + (smime ? '要再発行' : '手動') + '</th>' + (smime ? '' : '<th class="num">ACME</th>') + '<th class="num">要確認</th><th class="num">済</th></tr></thead><tbody>';
+        if (!list.length) html += '<tr><td colspan="5" class="muted">対象なし</td></tr>';
+        list.forEach(function (r) {
+            html += '<tr class="clickable" data-q="' + esc(r.key) + '"><td>' + esc(r.key) + (r.sub ? '<div class="muted">' + esc(r.sub) + '</div>' : '') + '</td>' +
+                '<td class="num">' + (r.C1 || '') + '</td>' + (smime ? '' : '<td class="num">' + (r.C2 || '') + '</td>') + '<td class="num">' + (r.D || '') + '</td><td class="num">' + (r.B || '') + '</td></tr>';
+        });
+        $(id).innerHTML = html + '</tbody>';
+    }
+
+    function renderTabs() {
+        var s = curSummary(), c = s.counts, smime = view.kind === 'SMIME', CL = smime ? Core.SMIME_CLASSES : CLASSES;
+        var labels = { TARGET: ['対象すべて', s.target], C1: [CL.C1.short, c.C1], C2: [CLASSES.C2.short, c.C2], D: [CL.D.short, c.D],
+                       B: [CL.B.short, c.B], A: [CL.A.short, c.A], ALL: [smime ? '全件' : '全サーバ', s.servers] };
+        $('tabs').innerHTML = TABS.filter(function (t) { return !(smime && t === 'C2'); }).map(function (t) {
+            return '<button type="button" class="tab' + (view.tab === t ? ' active' : '') + '" data-tab="' + t + '">' + esc(labels[t][0]) + ' <strong>' + num(labels[t][1]) + '</strong></button>';
+        }).join('');
+    }
+
+    function sortMark(k) { return view.sort === k ? (view.desc ? ' ▼' : ' ▲') : ''; }
+    function renderTable() {
+        applyFilter();
+        var pages = Math.max(1, Math.ceil(filtered.length / view.pageSize));
+        if (view.page >= pages) view.page = pages - 1;
+        var from = view.page * view.pageSize, rows = filtered.slice(from, from + view.pageSize);
+        var smime = view.kind === 'SMIME', md = mode();
+        $('thead').innerHTML = '<tr><th class="sortable" data-sort="cls">分類' + (view.sort === null && view.desc ? ' ▼' : '') + '</th>' +
+            '<th class="sortable" data-sort="cn">' + (smime ? '証明書（CN / メールアドレス）' : 'サーバ（CN / dNSName）') + sortMark('cn') + '</th><th>必要な作業</th>' +
+            '<th class="sortable" data-sort="admin">利用管理者' + sortMark('admin') + '</th><th>' + (smime ? '利用者' : '発行方法') + '</th>' +
+            '<th class="sortable" data-sort="issued">最新の証明書 発行' + sortMark('issued') + '</th>' +
+            '<th class="sortable" data-sort="expiry">有効期限' + sortMark('expiry') + '</th><th>シリアル番号（16進）</th></tr>';
+        var now = result.summary.now, html = '';
+        if (!rows.length) html = '<tr><td colspan="8" class="muted" style="text-align:center;padding:1.5rem">該当するものはありません</td></tr>';
+        rows.forEach(function (s) {
+            var others = s.names.filter(function (n) { return n !== s.cn.toLowerCase(); });
+            var work = Core.workOf(s, md);
+            if (s.cls === 'B' && s.successor) work += ' 新証明書: <span class="mono">' + esc(s.successor.serialHex) + '</span>（' + SUCC[s.successor.level] + '）';
+            else work = esc(work);
+            if (s.cls === 'C2' && s.reasons.length) work += ' <span class="muted">' + esc(s.reasons.join(' ')) + '</span>';
+            var flags = s.flags.map(function (f) { var d = FLAGS[f]; return d ? '<span class="flag' + (d.hot ? ' hot' : '') + '" title="' + esc(d.title) + '">' + esc(d.label) + '</span>' : ''; }).join('');
+            if (s.keyIssue) flags += '<span class="flag hot" title="修正後に発行された証明書の鍵が、旧証明書と同じ（または確認できない）ため、更新発行済みとして扱っていません。">新証明書の鍵: ' + esc(Core.KEY_ISSUE[s.keyIssue]) + '</span>';
+            var left = Math.ceil((s.naT - now) / 86400000);
+            html += '<tr class="srv" data-key="' + esc(s.key) + '">' +
+                '<td><span class="badge cls-' + s.cls + '">' + esc(Core.classInfo(s).short) + '</span>' +
+                    (s.prev && s.prev !== s.cls ? '<div class="prev">前回: ' + esc(s.prev === 'NEW' ? 'なし' : CLASSES[s.prev].short) + '</div>' : '') + '</td>' +
+                '<td><strong>' + esc(s.cn) + '</strong>' + (others.length ? '<div class="names">' + esc(others.slice(0, 4).join(', ')) + (others.length > 4 ? ' ほか ' + (others.length - 4) + ' 件' : '') + '</div>' : '') + (flags ? '<div>' + flags + '</div>' : '') + '</td>' +
+                '<td>' + work + '</td>' +
+                '<td>' + esc(s.adminName) + (s.adminDept ? '<div class="muted small">' + esc(s.adminDept) + '</div>' : '') + '<div class="small">' + esc(s.adminMail) + '</div></td>' +
+                (smime ? '<td>' + esc(s.userName) + '<div class="small">' + esc(s.userMail) + '</div></td>' : '<td class="nw">' + ROUTES[s.route] + '</td>') +
+                '<td class="nw">' + esc(Core.fmt(s.issuedT, true)) + '</td>' +
+                '<td class="nw">' + esc(Core.fmt(s.naT)) + '<div class="muted small">あと ' + left + ' 日</div></td>' +
+                '<td class="mono">' + esc(s.serialHex) + '</td></tr>';
+            if (view.open[s.key]) html += detailRow(s);
+        });
+        $('tbody').innerHTML = html;
+        $('count').textContent = '表示中: ' + num(filtered.length) + ' 件 / 全 ' + num(curSummary().servers) + ' 件';
+        $('page-info').textContent = (view.page + 1) + ' / ' + pages + ' ページ';
+        $('prev').disabled = view.page === 0; $('next').disabled = view.page >= pages - 1;
+    }
+    function detailRow(s) {
+        var h = '<tr class="detail"><td colspan="8"><div class="small"><strong>主体者DN</strong> <span class="mono">' + esc(s.dn) + '</span></div>';
+        var smime = s.kind === 'SMIME', DL = { '1': 'P12 個別', '2': 'P12 一括', '3': 'ブラウザ発行', '4': 'CSR 発行' };
+        if (smime) {
+            if (s.names.length) h += '<div class="small"><strong>メールアドレス</strong> ' + esc(s.names.join(', ')) + '</div>';
+            if (s.userName || s.userMail || s.userDept) h += '<div class="small"><strong>利用者</strong> ' + esc([s.userName, s.userDept, s.userMail].filter(Boolean).join(' / ')) + '</div>';
+            if (s.dlMethod) h += '<div class="small"><strong>ダウンロード方法</strong> ' + esc(DL[s.dlMethod] || s.dlMethod) + '</div>';
+        } else if (s.names.length > 1) h += '<div class="small"><strong>ホスト名</strong> ' + esc(s.names.join(', ')) + '</div>';
+        if (s.software) h += '<div class="small"><strong>ソフトウェア（申請時の記載）</strong> ' + esc(s.software) + '</div>';
+        if (s.acme) {
+            h += '<div class="small"><strong>ACME アカウント</strong> ' + (s.acme.active ? '有効' : '無効（状態 ' + esc(s.acme.state) + '）') +
+                (s.acme.accountId ? ' ／ ID <span class="mono">' + esc(s.acme.accountId) + '</span>' : '') + '</div>';
+            if (s.acme.command) h += '<div class="small"><strong>申請時の certbot コマンド</strong> <span class="mono">' + esc(s.acme.command) + '</span></div>';
+        }
+        h += '<table class="inner"><thead><tr><th>判定</th><th>発行方法</th><th>発行（証明書の有効開始）</th><th>処理完了</th><th>有効期限</th><th>シリアル番号（16進）</th><th>シリアル番号（10進）</th><th>SHA-256 フィンガープリント</th><th>状態</th><th>後継</th></tr></thead><tbody>';
+        s.certs.forEach(function (c) {
+            h += '<tr><td class="nw">' + AFF[c.aff] + '</td><td class="nw">' + (smime ? '—' : (c.acme ? 'ACME' : '手動 (CSR)')) + '</td><td class="nw">' + esc(Core.fmt(c.issuedT, true)) + '</td><td class="nw">' + esc(Core.fmt(c.completedT, true)) + '</td><td class="nw">' + esc(Core.fmt(c.naT)) + '</td>' +
+                '<td class="mono">' + esc(c.serialHex) + '</td><td class="mono">' + esc(c.serial) + '</td><td class="mono">' + esc(Core.colons(c.fp256)) + '</td><td>' + esc(c.state) + (c.unfetched ? '（未取得）' : '') + '</td>' +
+                '<td class="nw">' + (c.succLevel ? '<span class="mono">' + esc(c.succSerialHex) + '</span> ' + SUCC[c.succLevel] + (c.keyIssue ? '<div class="flag hot">鍵: ' + esc(Core.KEY_ISSUE[c.keyIssue]) + '</div>' : '') : (c.aff === 'no' ? '' : 'なし')) + '</td></tr>';
+        });
+        h += '</tbody></table>';
+        if (smime && s.cls !== 'A') h += '<div class="small muted">旧証明書の秘密鍵（PKCS#12 ファイル）は削除しないでください。過去に受信した暗号化メールの復号に必要です。</div>';
+        Core.commandsOf(s, Core.normalizeDef(rawDef)).forEach(function (c) {
+            h += '<div class="cmd"><strong class="small">' + esc(c.title) + '</strong><button type="button" class="btn copy-btn">コピー</button><pre>' + esc(c.text) + '</pre></div>';
+        });
+        if ((s.cls === 'C2' || (s.cls === 'D' && s.route !== 'manual')) && Core.normalizeDef(rawDef).requireNewKey) h += '<div class="small muted">秘密鍵を使い回す設定（certbot の reuse_key、acme.sh の既定動作など）では鍵が変わりません。新しい鍵で発行されるよう設定を確認してください。</div>';
+        return h + '</td></tr>';
+    }
+
+    // ---- 操作 -----------------------------------------------------------
+    function setTab(t) { if (!t) return; view.tab = t; view.page = 0; renderTabs(); renderTable(); }
+    $('kinds').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-kind]'); if (!b) return;
+        view.kind = b.dataset.kind; view.tab = 'TARGET'; view.page = 0; render();
+    });
+    $('tabs').addEventListener('click', function (e) { var b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
+    $('tiles').addEventListener('click', function (e) { var b = e.target.closest('[data-tab]'); if (b && b.dataset.tab) { setTab(b.dataset.tab); $('list').scrollIntoView({ behavior: 'smooth' }); } });
+    ['by-admin', 'by-domain'].forEach(function (id) {
+        $(id).addEventListener('click', function (e) {
+            var r = e.target.closest('tr[data-q]'); if (!r) return;
+            view.query = r.dataset.q === '（未設定）' ? '' : r.dataset.q; $('search').value = view.query;
+            setTab('TARGET'); $('list').scrollIntoView({ behavior: 'smooth' });
+        });
+    });
+    $('search').addEventListener('input', function () { view.query = $('search').value; view.page = 0; renderTable(); });
+    $('page-size').addEventListener('change', function () { view.pageSize = +$('page-size').value; view.page = 0; renderTable(); });
+    $('prev').addEventListener('click', function () { view.page--; renderTable(); });
+    $('next').addEventListener('click', function () { view.page++; renderTable(); });
+    $('thead').addEventListener('click', function (e) {
+        var th = e.target.closest('[data-sort]'); if (!th) return;
+        var k = th.dataset.sort === 'cls' ? null : th.dataset.sort;
+        if (view.sort === k) view.desc = !view.desc; else { view.sort = k; view.desc = false; }
+        view.page = 0; renderTable();
+    });
+    $('tbody').addEventListener('click', function (e) {
+        if (window.getSelection && String(window.getSelection())) return;   // 文字選択中は開閉しない
+        var cb = e.target.closest('.copy-btn');
+        if (cb) { copyText(cb.parentNode.querySelector('pre').textContent, cb); return; }
+        var tr = e.target.closest('tr.srv'); if (!tr) return;
+        var k = tr.dataset.key; view.open[k] = !view.open[k]; renderTable();
+    });
+    $('export-btn').addEventListener('click', function () {
+        if (!filtered.length) return;
+        saveBlob(new Blob([Core.listTsv(filtered, mode())], { type: 'text/tab-separated-values;charset=utf-8' }), 'reissue_plan_' + stamp() + '.tsv');
+    });
+    $('pack-btn').addEventListener('click', function () {
+        var targets = filtered.filter(function (s) { return s.cls !== 'A'; });
+        if (!targets.length) { alert('表示中の一覧に対象がありません。'); return; }
+        var now = Date.now(), pack = Core.buildPack(targets, rawDef, now);
+        saveBlob(new Blob([Core.zip(pack.files, now)], { type: 'application/zip' }), 'reissue_pack_' + stamp() + '.zip');
+        if (pack.lost) alert('更新申請 TSV の下書きに、Shift_JIS に変換できない文字が ' + pack.lost + ' 文字ありました（「?」に置き換えています）。該当箇所を確認してください。');
+    });
+    $('snap-btn').addEventListener('click', function () {
+        if (!result) return;
+        saveBlob(new Blob([JSON.stringify(Core.makeSnapshot(result))], { type: 'application/json' }), 'reissue_progress_' + stamp() + '.json');
+    });
+    $('changed-only').addEventListener('change', function () { view.changedOnly = $('changed-only').checked; view.page = 0; renderTable(); });
+    function stamp() { return Core.fmt(Date.now(), true).replace(/[-: ]/g, ''); }
+    function saveBlob(blob, name) {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    }
+    function copyText(text, btn) {
+        function done() { var t = btn.textContent; btn.textContent = 'コピーしました'; setTimeout(function () { btn.textContent = t; }, 1200); }
+        function legacy() {
+            var ta = document.createElement('textarea');
+            ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+            document.body.appendChild(ta); ta.select();
+            try { document.execCommand('copy'); done(); } catch (e) { /* コピー不可 */ }
+            ta.remove();
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, legacy); else legacy();
+    }
+
+
+    // ---- 起動 -----------------------------------------------------------
+    (function () {
+        var saved = null;
+        try { saved = JSON.parse(load(STORE_DEF) || 'null'); } catch (e) { saved = null; }
+        if (saved && saved.def && saved.base === bundledBase) { rawDef = saved.def; overridden = !!bundled; fromStorage = !bundled; }
+        else if (saved && saved.affected && !bundled) { rawDef = saved; fromStorage = true; }   // 旧形式の保存データ
+        else rawDef = bundled ? JSON.parse(JSON.stringify(bundled)) : null;
+        showDef();
+    })();
+})();
+</script>
+</body>
+</html>

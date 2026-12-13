@@ -1,0 +1,6 @@
+# 実データを誤って公開しないための除外
+*.tsv
+*.zip
+data/
+sample/
+reissue_*.json
