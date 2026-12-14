@@ -382,6 +382,7 @@ var UPKICore = (function () {
         notBefore: { names: ['発行・更新申請-証明書有効開始'], pos: 25, required: true },
         notAfter:  { names: ['発行・更新申請-証明書有効期限'], pos: 26, required: true },
         revokedAt: { names: ['失効申請-処理完了日時'], pos: 34 },
+        revokeReq: { names: ['失効申請-日時'], pos: 33 },
         oldSerial: { names: ['旧証明書シリアル番号'], pos: 42 }
     };
     // クライアント証明書 一括ダウンロード TSV（マニュアル 2-4 節、50 列。アクセスPIN列が無いので後半の位置がサーバと 1 つずれる）
@@ -402,6 +403,7 @@ var UPKICore = (function () {
         notBefore: { names: ['発行・更新申請-証明書有効開始'], pos: 25, required: true },
         notAfter:  { names: ['発行・更新申請-証明書有効期限'], pos: 26, required: true },
         revokedAt: { names: ['失効申請-処理完了日時'], pos: 33 },
+        revokeReq: { names: ['失効申請-日時'], pos: 32 },
         oldSerial: { names: ['旧証明書シリアル番号'], pos: 41 },
         dlMethod:  { names: ['ダウンロード方法'], pos: 43 },
         p12Name:   { names: ['P12ダウンロードファイル名'], pos: 45 },
@@ -498,6 +500,20 @@ var UPKICore = (function () {
         return out;
     }
 
+    // 基準日時 now の時点で失効済みか。過去の時点を再現するとき、それより後に失効したものは有効として扱う。
+    //  - 失効申請の処理完了日時があれば、それが now 以前なら失効済み
+    //  - 処理完了日時が無く状態が 7・10 なら、失効申請の日時が now 以前（または不明）なら失効済み
+    function revokedAsOf(revokedAt, state, revokeReq, now) {
+        if (revokedAt) {
+            var t = parseTime(revokedAt);
+            return !t || now === undefined || t.t <= now;
+        }
+        if (REVOKED_STATES[state]) {
+            var q = parseTime(revokeReq);
+            return !q || now === undefined || q.t <= now;
+        }
+        return false;
+    }
     // 証明書情報 TSV の 1 行を読み、{skip:理由} または {rec:レコード} を返す。
     // kind: 'SERVER'（サーバ証明書 TSV）/ 'SMIME'（クライアント証明書 TSV。S/MIME のプロファイルだけを読む）
     function readCertRow(c, m, now, kind) {
@@ -529,7 +545,7 @@ var UPKICore = (function () {
             }
             return { skip: state.charAt(0) === '-' ? 'error' : 'unissued' };
         }
-        var revoked = !!(g('revokedAt') || REVOKED_STATES[state]);
+        var revoked = revokedAsOf(g('revokedAt'), state, g('revokeReq'), now);
         var nb = parseTime(g('notBefore')), na = parseTime(g('notAfter')), cp = parseTime(g('completed'));
         if (!na && !revoked) return { skip: 'unissued' };
         base.serial = normDec(serial);
@@ -769,7 +785,9 @@ var UPKICore = (function () {
                 if (j.verdict === 'no-action') noAction[kind][j.why]++;
                 return;
             }
-            if (r.nbT !== null && r.nbT > now) { notYet++; return; }
+            // 基準日時より後に発行されたもの（過去の時点を再現するとき）。TSV の有効開始は日付だけなので本体の notBefore を優先する
+            var nb0 = r.pemNbT !== null && r.pemNbT !== undefined ? r.pemNbT : r.nbT;
+            if (nb0 !== null && nb0 > now) { notYet++; return; }
             var c = Object.assign({}, r), d = affectedDetail(r, def);
             c.aff = d.aff; c.ambWhy = d.why || '';
             if (d.excluded) { var ex = excluded[kind]; ex[r.profile] = (ex[r.profile] || 0) + 1; }
@@ -820,7 +838,9 @@ var UPKICore = (function () {
             var uncovered = bad.filter(function (c) { return !covered(c); });
             var amb = uncovered.filter(function (c) { return c.aff === 'amb'; });
             var B = smime ? def.smimeBeforeT : def.beforeT;
-            var newPending = g.pending.filter(function (p) { return B === null || p.requestedT === null || p.requestedT >= B; });
+            var newPending = g.pending.filter(function (p) {
+                return (B === null || p.requestedT === null || p.requestedT >= B) && (p.requestedT === null || p.requestedT <= now);
+            });
 
             if (!bad.length) {
                 cls = 'A';
@@ -1234,11 +1254,14 @@ var UPKICore = (function () {
         return 'openssl s_client -connect ' + h + ':443 -servername ' + h + ' </dev/null 2>/dev/null \\\n' +
                '  | openssl x509 -noout -serial -dates -fingerprint -sha256';
     }
-    // def.requireNewKey が真なら、新しい鍵で発行させる指定（--no-reuse-key）と、鍵を使い回す設定の確認を入れる。
+    // def.requireNewKey が真なら、新しい鍵で発行させる指定（certbot は --no-reuse-key、acme.sh は --always-force-new-domain-key）と、
+    // 鍵を使い回す設定の確認、更新前後の公開鍵ハッシュの比較を入れる（2026-12-14 にラボで certbot 1.19〜5.11・acme.sh 3.1.7/3.1.8 を確認）。
     // --server は付けない（renew は初回発行時の設定を引き継ぐ。UPKI のマニュアル 4-2-1 節の例と揃える）。
     function acmeCommands(s, def) {
         var newKey = !def || def.requireNewKey, name = s.cn;
         var conf = '/etc/letsencrypt/renewal/' + fileBase(name) + '.conf';
+        var spki = 'sudo openssl x509 -in ' + shq('/etc/letsencrypt/live/' + fileBase(name) + '/cert.pem') +
+                   ' -noout -pubkey | openssl pkey -pubin -outform DER | sha256sum';
         return ['# ' + s.cn,
             '# --- certbot の場合 ---',
             '# 1. 証明書名（Certificate Name）を確認する。多くの場合は CN と同じです。違う場合は以下の ' + shq(name) + ' を書き換えてください',
@@ -1246,11 +1269,19 @@ var UPKICore = (function () {
             '# 2. UPKI の ACME サーバの証明書か' + (newKey ? '、鍵を使い回す設定になっていないか' : '') + 'を確認する',
             '#    server = https://secomtrust-acme.com/acme/ であること' + (newKey ? '、reuse_key = True になっていないこと' : ''),
             'sudo grep -E ' + shq('^(server|reuse_key)') + ' ' + shq(conf),
-            '# 3. ' + (newKey ? '新しい鍵で' : '') + '強制更新する',
+            newKey ? '# 3. 更新前の公開鍵のハッシュを控える' : null,
+            newKey ? spki : null,
+            '# ' + (newKey ? '4. 新しい鍵で' : '3. ') + '強制更新する',
             'sudo certbot renew --force-renewal' + (newKey ? ' --no-reuse-key' : '') + ' --cert-name ' + shq(name),
-            newKey ? '#    古い certbot で --no-reuse-key がエラーになる場合は、手順 2 で reuse_key が True でないことを確認し、--no-reuse-key を外して実行してください' : null,
+            newKey ? '#    certbot 1.19.0 以前は --no-reuse-key が使えません（unrecognized arguments となり更新されません）。' : null,
+            newKey ? '#    certbot を 1.20.0 以上に上げるか、手順 2 のファイルの reuse_key = True を False に書き換えてから、--no-reuse-key を外して実行してください' : null,
+            newKey ? '# 5. 手順 3 と同じコマンドでハッシュが変わったことを確認する（archive/ の privkeyN.pem の番号は鍵が同じでも増えるため、番号では判断できません）' : null,
+            newKey ? spki : null,
             '# --- acme.sh の場合' + (isEc(s) ? '（ECDSA の証明書は --ecc が必要）' : '') + ' ---',
-            'acme.sh --renew -d ' + shq(s.cn) + (isEc(s) ? ' --ecc' : '') + ' --force'].filter(function (x) { return x !== null; }).join('\n');
+            newKey ? '#    --always-force-new-domain-key で鍵を作り直します。この指定は以後の自動更新にも引き継がれます' : null,
+            newKey ? '#    --issue で発行し直さないでください（鍵が変わらず、この指定も消えます）' : null,
+            'acme.sh --renew -d ' + shq(s.cn) + (isEc(s) ? ' --ecc' : '') + ' --force' + (newKey ? ' --always-force-new-domain-key' : '')
+        ].filter(function (x) { return x !== null; }).join('\n');
     }
     function commandsOf(s, def) {
         var out = [];
@@ -1269,9 +1300,11 @@ var UPKICore = (function () {
         '・強制更新を多数のサーバで行う場合は、一度に実行せず分けて実行してください。'
     ].join('\r\n');
     var NOTE_ACME_KEY = [
-        '・今回は鍵ペアの再生成が必要です。秘密鍵を使い回す設定（certbot の reuse_key、acme.sh の既定動作など）のままでは、',
-        '  更新されても鍵が変わりません。certbot では下の例の --no-reuse-key で新しい鍵になり、この指定は以後の自動更新にも引き継がれます。',
-        '  acme.sh では --always-force-new-domain-key を指定してください（詳細は各クライアントの公式文書を参照）。'
+        '・今回は鍵ペアの再生成が必要です。秘密鍵を使い回す設定（certbot の reuse_key = True、acme.sh の既定動作）のままでは、',
+        '  更新されても鍵が変わりません。',
+        '  certbot（1.20.0 以上）では下の例の --no-reuse-key で新しい鍵になり、この指定は以後の自動更新にも引き継がれます。',
+        '  acme.sh では --renew に --always-force-new-domain-key を付けてください（--issue での発行し直しでは鍵が変わりません）。',
+        '・鍵が変わったことは、更新前後の公開鍵のハッシュ（下の例の sha256sum）で確認してください。'
     ].join('\r\n');
 
     var NOTE_SMIME_KEY = '旧証明書の秘密鍵（PKCS#12 ファイル）は削除しないでください。過去に受信した暗号化メールの復号に必要です。';
@@ -1442,7 +1475,7 @@ var UPKICore = (function () {
 
     return {
         revLabel: revLabel, CLASSES: CLASSES, SMIME_CLASSES: SMIME_CLASSES, KINDS: KINDS, KEY_ISSUE: KEY_ISSUE, classInfo: classInfo,
-        FLAGS: FLAGS, SUCC: SUCC, ROUTES: ROUTES, workOf: workOf, certInfo: certInfo, readClientRow: readClientRow, readAllRow: readAllRow, dedupe: dedupe, judgeCert: judgeCert,
+        FLAGS: FLAGS, SUCC: SUCC, ROUTES: ROUTES, workOf: workOf, certInfo: certInfo, readClientRow: readClientRow, readAllRow: readAllRow, revokedAsOf: revokedAsOf, dedupe: dedupe, judgeCert: judgeCert,
         affectedDetail: affectedDetail, SMIME_PROFILES: SMIME_PROFILES, DEFAULT_EC_CURVE: DEFAULT_EC_CURVE,
         sha256Hex: sha256Hex, pemSha256: pemSha256, colons: colons, sjisEncode: sjisEncode, crc32: crc32, zip: zip,
         listTsv: listTsv, splitDraft: splitDraft, draftRow: draftRow, smimeRow: smimeRow, smimeFiles: smimeFiles, subjOf: subjOf, csrCommand: csrCommand,
@@ -1508,7 +1541,7 @@ var UPKICore = (function () {
       "for": "smime"
     },
     {
-      "text": "ACME をお使いの場合は、ACME クライアントで強制更新を実行してください（例: certbot renew --force-renewal）。秘密鍵を使い回す設定になっていないかも確認してください。",
+      "text": "ACME をお使いの場合は、ACME クライアントで新しい鍵での強制更新を実行してください（例: certbot 1.20.0 以上は certbot renew --force-renewal --no-reuse-key、acme.sh は acme.sh --renew -d ドメイン名 --force --always-force-new-domain-key）。秘密鍵を使い回す設定のままでは、更新しても鍵が変わりません。",
       "for": "server"
     },
     {
@@ -1519,7 +1552,7 @@ var UPKICore = (function () {
     "再発行した証明書（基準日時以降に発行されたもの）は、今回の失効の対象になりません。",
     "今回の失効は秘密鍵の漏えいによるものではありません。証明書のシリアル番号の生成方法に問題があったためです。"
   ],
-  "updatedAt": "2026-12-13"
+  "updatedAt": "2026-12-14"
 }
 </script>
 
