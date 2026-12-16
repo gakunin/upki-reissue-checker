@@ -770,12 +770,18 @@ var UPKICore = (function () {
         // 対象だが対応不要（失効済み・満了済み）の証明書の枚数
         var noAction = { SERVER: { revoked: 0, expired: 0 }, SMIME: { revoked: 0, expired: 0 } };
 
+        // 主体者DN は大文字小文字を区別せずにまとめる（X.500 の照合規則。表記だけ違う DN で再発行される例がある）
+        function groupKey(r) { return String(r.key || r.dn).toLowerCase(); }
         function group(r) {
-            var k = r.key || r.dn;
-            if (!groups[k]) { groups[k] = { key: k, kind: r.kind || 'SERVER', dn: r.dn, valid: [], pending: [] }; order.push(k); }
+            var k = groupKey(r);
+            if (!groups[k]) { groups[k] = { key: r.key || r.dn, kind: r.kind || 'SERVER', dn: r.dn, valid: [], pending: [] }; order.push(k); }
             return groups[k];
         }
         var bySerialOld = {};   // 旧シリアル → 後継（有効・対象外）
+        // 別の主体者DN の後継を探すための索引: 名前 → 有効で対象外の証明書
+        var okByName = {};
+        var acmeLower = {};
+        if (acmeIdx) Object.keys(acmeIdx).forEach(function (k) { acmeLower[k.toLowerCase()] = acmeIdx[k]; });
         input.certs.forEach(function (r) {
             if (r.pending) { group(r).pending.push(r); return; }
             var kind = r.kind === 'SMIME' ? 'SMIME' : 'SERVER';
@@ -794,20 +800,26 @@ var UPKICore = (function () {
             if (d.exIssuer) { var ei = issuerExcluded[kind]; ei[d.exIssuer] = (ei[d.exIssuer] || 0) + 1; }
             c.issuedT = issuedT(r);
             validCerts++;
+            c.groupKey = groupKey(r);
             if (c.aff !== 'no') validAffected++;
-            else if (c.oldSerial) bySerialOld[c.oldSerial] = c;
+            else {
+                if (c.oldSerial) bySerialOld[c.oldSerial] = c;
+                c.names.forEach(function (n) { (okByName[n] = okByName[n] || []).push(c); });
+            }
             group(r).valid.push(c);
         });
 
         var servers = [];
         order.forEach(function (key) {
-            var g = groups[key], dn = g.dn, smime = g.kind === 'SMIME';
+            var g = groups[key], smime = g.kind === 'SMIME';
             if (!g.valid.length) return;
             g.valid.sort(function (x, y) { return (y.issuedT || 0) - (x.issuedT || 0); });
+            // 表記が違う DN をまとめた場合は、最新の証明書の DN を代表にする
+            var dn = g.valid[0].dn || g.dn, outKey = g.valid[0].key || g.key;
             var ok = g.valid.filter(function (c) { return c.aff === 'no'; });
             var bad = g.valid.filter(function (c) { return c.aff !== 'no'; });
             var newest = g.valid[0];
-            var acme = acmeIdx && !smime ? (acmeIdx[dn] || null) : null;
+            var acme = acmeIdx && !smime ? (acmeIdx[dn] || acmeLower[String(dn).toLowerCase()] || null) : null;
             var names = [], seen = {};
             g.valid.forEach(function (c) { c.names.forEach(function (n) { if (!seen[n]) { seen[n] = 1; names.push(n); } }); });
             var hasAcme = g.valid.some(function (c) { return c.acme; });
@@ -825,6 +837,14 @@ var UPKICore = (function () {
                 var cands = [], linked = bySerialOld[c.serial];
                 if (linked) cands.push({ s: linked, level: 'linked' });
                 ok.forEach(function (o) { if (o !== linked && covers(o.names, c.names)) cands.push({ s: o, level: 'dn' }); });
+                // 別の主体者DN（同じ機関・同じ種別）で、旧証明書の名前をすべて含む新しい証明書（CN を変えて再発行した等）
+                if (c.names.length) {
+                    var org = orgOf(c.dn).toLowerCase();
+                    (okByName[c.names[0]] || []).forEach(function (o) {
+                        if (o !== linked && o.groupKey !== key && o.kind === c.kind && orgOf(o.dn).toLowerCase() === org &&
+                            covers(o.names, c.names)) cands.push({ s: o, level: 'otherdn' });
+                    });
+                }
                 var pick = null, issue = '', i;
                 for (i = 0; i < cands.length && !pick; i++) if (keyStatus(c, cands[i].s) === '') pick = cands[i];
                 for (i = 0; i < cands.length && !pick; i++) if (keyStatus(c, cands[i].s) === 'unknown') { pick = cands[i]; issue = 'unknown'; }
@@ -832,7 +852,7 @@ var UPKICore = (function () {
                 if (!pick && ok.length) pick = { s: ok[0], level: 'partial' };
                 c.succ = pick ? pick.s : null; c.succLevel = pick ? pick.level : ''; c.keyIssue = issue;
             });
-            function covered(c) { return (c.succLevel === 'linked' || c.succLevel === 'dn') && !c.keyIssue; }
+            function covered(c) { return (c.succLevel === 'linked' || c.succLevel === 'dn' || c.succLevel === 'otherdn') && !c.keyIssue; }
 
             var cls, reason = '', reasons = [], flags = [];
             var uncovered = bad.filter(function (c) { return !covered(c); });
@@ -847,6 +867,7 @@ var UPKICore = (function () {
             } else if (!uncovered.length) {
                 cls = 'B';
                 if (bad.every(function (c) { return c.succ.unfetched; })) flags.push('successor-unfetched');
+                if (bad.some(function (c) { return c.succLevel === 'otherdn'; })) flags.push('successor-other-dn');
             } else if (uncovered.some(function (c) { return c.keyIssue === 'same'; })) {
                 cls = 'D'; reason = 'same-key';
             } else if (uncovered.some(function (c) { return c.keyIssue === 'unknown'; })) {
@@ -899,7 +920,7 @@ var UPKICore = (function () {
             var keyIssue = uncovered.some(function (c) { return c.keyIssue === 'same'; }) ? 'same'
                          : (uncovered.some(function (c) { return c.keyIssue === 'unknown'; }) ? 'unknown' : '');
             servers.push({
-                kind: smime ? 'SMIME' : 'SERVER', key: key,
+                kind: smime ? 'SMIME' : 'SERVER', key: outKey,
                 dn: dn, cn: cnOf(dn) || names[0] || '', org: orgOf(dn), domainId: newest.domainId,
                 cls: cls, reason: reason, reasons: reasons, flags: flags, keyIssue: keyIssue,
                 route: hasAcme && hasManual ? 'mixed' : (hasAcme ? 'acme' : 'manual'),
@@ -966,9 +987,10 @@ var UPKICore = (function () {
         'expires-before-revocation': { label: '失効前に満了', title: '失効予定日より前に有効期限が切れます。通常の更新として対応できます。' },
         'auto-renew-likely': { label: '自動更新見込み', title: 'ACME の通常の更新時期が失効予定日より前に来る見込みです。' },
         'ari-suspect': { label: 'ARI 非対応の可能性', title: 'ARI による更新指示の開始後も更新されていません。クライアントが ARI に対応していない可能性があります。', hot: true },
-        'successor-unfetched': { label: '新証明書 未取得', title: '新しい証明書は発行済みですが、取得が完了していません。', hot: true }
+        'successor-unfetched': { label: '新証明書 未取得', title: '新しい証明書は発行済みですが、取得が完了していません。', hot: true },
+        'successor-other-dn': { label: '別DNで発行', title: '後継の証明書が別の主体者DN（CN の変更など）で発行されています。旧証明書の名前はすべて含まれています。' }
     };
-    var SUCC = { linked: '更新申請で紐付け', dn: '主体者DN・dNSName 一致', partial: 'dNSName 不足' };
+    var SUCC = { linked: '更新申請で紐付け', dn: '主体者DN・dNSName 一致', otherdn: '別の主体者DN・dNSName を包含', partial: 'dNSName 不足' };
     var ROUTES = { acme: 'ACME', manual: '手動 (CSR)', mixed: '併存' };
     // S/MIME 用の表示（ACME が無いので C2 は使わない）
     var SMIME_CLASSES = {
